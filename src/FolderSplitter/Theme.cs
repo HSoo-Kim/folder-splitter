@@ -656,6 +656,18 @@ internal static class Theme
         g.SmoothingMode = smoothing;
     }
 
+    // Outlines an item that will receive a drop, just inside its bounds.
+    internal static void OutlineDropTarget(Graphics g, Rectangle bounds, int dpi)
+    {
+        int width = Scale(2, dpi), inset = Scale(PaintInset, dpi) + width / 2;
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Rounded(Rectangle.Inflate(bounds, -inset, -inset), Scale(CornerRadius - 2, dpi));
+        using var pen = new Pen(Accent, width);
+        g.DrawPath(pen, path);
+        g.SmoothingMode = smoothing;
+    }
+
     private static GraphicsPath Rounded(Rectangle bounds, int radius)
     {
         var path = new GraphicsPath();

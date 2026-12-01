@@ -454,7 +454,8 @@ public sealed class UiText
             Ctrl+T   빈 새 탭
             폴더 가운데 클릭 / Ctrl+더블 클릭 / Ctrl+Enter   백그라운드 탭에서 열기 (Ctrl+Shift는 앞에서 열기)
             사이드바·폴더 트리·경로·검색 결과는 가운데 클릭 또는 Ctrl+클릭으로 새 탭에서 엽니다.
-            폴더를 탭 막대에 놓으면 새 탭에서 열고, 파일은 해당 폴더에서 선택합니다. 탭 위에 잠시 머무르면 전환합니다.
+            파일이나 폴더를 탭 가운데에 놓으면 그 탭의 폴더로 들어갑니다(같은 드라이브는 이동, 다른 드라이브는 복사, Ctrl 복사, Shift 이동).
+            탭 사이나 탭 가장자리에 놓으면 새 탭에서 열고, 파일은 해당 폴더에서 선택합니다. 탭 위에 잠시 머무르면 전환합니다.
             폴더 우클릭 > 새 탭에서 열기   선택한 폴더를 백그라운드 탭에서 열기
             Ctrl+W / 가운데 클릭   탭 닫기
             빈 영역에서 Ctrl+W를 다시 누르면 해당 분할을 닫습니다.
@@ -511,7 +512,8 @@ public sealed class UiText
             Ctrl+T   新建空白标签页
             文件夹中键点击 / Ctrl+双击 / Ctrl+Enter   在后台标签页打开（Ctrl+Shift 切换到前台）
             侧栏、文件夹树、路径和搜索结果支持中键点击或 Ctrl+点击打开新标签页。
-            将文件夹拖到标签栏可打开新标签页；文件会在所属文件夹中选中。悬停在标签页上可切换。
+            将文件或文件夹拖到标签页中部可放入该标签页的文件夹（同一驱动器移动，其他驱动器复制；Ctrl 复制，Shift 移动）。
+            拖到标签页之间或标签页边缘可打开新标签页；文件会在所属文件夹中选中。悬停在标签页上可切换。
             右键点击文件夹 > 在新标签页中打开   在后台标签页打开选中的文件夹
             Ctrl+W / 中键点击   关闭标签页
             在空窗格中再次按 Ctrl+W 可关闭该窗格。
@@ -568,7 +570,8 @@ public sealed class UiText
             Ctrl+T   空の新しいタブ
             フォルダーを中クリック / Ctrl+ダブルクリック / Ctrl+Enter   背景タブで開く（Ctrl+Shift で前面に表示）
             サイドバー・ツリー・パンくず・検索結果は中クリックまたは Ctrl+クリックで新しいタブを開きます。
-            フォルダーをタブバーにドロップすると新しいタブで開き、ファイルは親フォルダーで選択します。タブ上で待つと切り替わります。
+            ファイルやフォルダーをタブの中央にドロップすると、そのタブのフォルダーに入ります（同じドライブは移動、別のドライブはコピー、Ctrl でコピー、Shift で移動）。
+            タブの間やタブの端にドロップすると新しいタブで開き、ファイルは親フォルダーで選択します。タブ上で待つと切り替わります。
             フォルダーを右クリック > 新しいタブで開く   選択したフォルダーを背景タブで開く
             Ctrl+W / 中クリック   タブを閉じる
             空のペインで Ctrl+W をもう一度押すと、そのペインを閉じます。
@@ -627,7 +630,8 @@ public sealed class UiText
         Ctrl+T   New blank tab
         Folder middle-click / Ctrl+double-click / Ctrl+Enter   Open background tabs (Ctrl+Shift brings them forward)
         Sidebar, tree, breadcrumb and search results also accept middle-click or Ctrl+click.
-        Drop folders on the tab strip to open tabs; files open their folder with the file selected. Hover over a tab to switch.
+        Drop files or folders on the middle of a tab to put them in its folder (same drive moves, another drive copies; Ctrl copies, Shift moves).
+        Drop between tabs or on a tab's edge to open tabs; files open their folder with the file selected. Hover over a tab to switch.
         Folder right-click > Open in new tab   Open selected folders in background tabs
         Ctrl+W / middle-click   Close tab
         Press Ctrl+W again in an empty pane to close that split.

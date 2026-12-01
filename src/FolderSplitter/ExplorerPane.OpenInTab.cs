@@ -81,6 +81,7 @@ public sealed partial class ExplorerPane
     private void InitializeExternalTabDrops()
     {
         InitializeGroupDropDwell();
+        InitializeFolderTabDrops();
         dragHoverTimer.Tick += (_, _) =>
         {
             dragHoverTimer.Stop();
@@ -123,8 +124,16 @@ public sealed partial class ExplorerPane
     private void ExternalDragOver(object? sender, DragEventArgs e)
     {
         e.Effect = DragDropEffects.None;
-        if (externalDropPaths.Length == 0 || e.Data?.GetDataPresent(TabDockOverlay.DragFormat, false) == true) return;
+        if (e.Data?.GetDataPresent(TabDockOverlay.DragFormat, false) == true) return;
         var point = new Point(e.X, e.Y);
+        if (FolderDropTabAt(point) is { } folderTab)
+        {
+            e.Effect = FolderDragOver(folderTab, e);
+            HoverTab(folderTab);
+            return;
+        }
+        LeaveFolderDrop();
+        if (externalDropPaths.Length == 0) return;
         bool strip = tabStrip.RectangleToScreen(tabStrip.ClientRectangle).Contains(point);
         if (!strip) ClearStripDropDwell();
         var plan = strip ? FindStripDropPlan(point, null, null, externalPaths: externalDropPaths, minimumIndex: PinnedCount)
@@ -134,14 +143,17 @@ public sealed partial class ExplorerPane
         if (plan is { Allowed: true }) e.Effect = DragDropEffects.Link;
         externalDropAllowed = plan is { Allowed: true };
         RefreshExternalDropDescription();
-        FolderTab? hovered = strip && tabStrip.GetItemAt(tabStrip.PointToClient(point)) is FolderTabButton button
-            ? tabs.FirstOrDefault(tab => tab.Button == button) : null;
-        if (hovered != dragHoverTab)
-        {
-            dragHoverTimer.Stop();
-            dragHoverTab = hovered;
-            if (hovered is not null && hovered != ActiveTab) dragHoverTimer.Start();
-        }
+        HoverTab(strip && tabStrip.GetItemAt(tabStrip.PointToClient(point)) is FolderTabButton button
+            ? tabs.FirstOrDefault(tab => tab.Button == button) : null);
+    }
+
+    // Resting on an inactive tab during a drag switches to it, so the drop can land in its file list.
+    private void HoverTab(FolderTab? hovered)
+    {
+        if (hovered == dragHoverTab) return;
+        dragHoverTimer.Stop();
+        dragHoverTab = hovered;
+        if (hovered is not null && hovered != ActiveTab) dragHoverTimer.Start();
     }
 
     internal string JoinDropLabel(TabGroup? group) => group is null ? text.T("Open in new tabs")
@@ -169,6 +181,12 @@ public sealed partial class ExplorerPane
 
     private void ExternalDragDrop(object? sender, DragEventArgs e)
     {
+        if (e.Data?.GetDataPresent(TabDockOverlay.DragFormat, false) != true && FolderDropTabAt(new Point(e.X, e.Y)) is { } folderTab)
+        {
+            e.Effect = FolderDragDrop(folderTab, e);
+            ClearExternalDrop();
+            return;
+        }
         ExternalDragOver(sender, e);
         if (e.Effect == DragDropEffects.Link)
         {
@@ -190,6 +208,7 @@ public sealed partial class ExplorerPane
 
     private void ClearExternalDrop()
     {
+        LeaveFolderDrop();
         if (externalDropData is not null) ShellDropDescription.Set(externalDropData, null);
         externalDropData = null;
         externalDropDescription = null;

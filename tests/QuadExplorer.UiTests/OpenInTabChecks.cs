@@ -1074,26 +1074,28 @@ internal static partial class Program
                 foreach (nint item in items) if (item != 0) ShellNative.ILFree(item);
             }
         }
-        internal uint Enter(Point point)
+        // keys is the OLE key state: 1 = left button, 4 = Shift, 8 = Ctrl. A drop happens after the button is released.
+        internal uint Enter(Point point, uint keys = 0)
         {
             uint effect = 7;
-            Marshal.ThrowExceptionForHR(enter(target, data, 0, new OitPoint(point), ref effect));
+            Marshal.ThrowExceptionForHR(enter(target, data, keys, new OitPoint(point), ref effect));
             entered = true;
             return effect;
         }
-        internal uint Over(Point point)
+        internal uint Over(Point point, uint keys = 0)
         {
             uint effect = 7;
-            Marshal.ThrowExceptionForHR(over(target, 0, new OitPoint(point), ref effect));
+            Marshal.ThrowExceptionForHR(over(target, keys, new OitPoint(point), ref effect));
             return effect;
         }
-        internal uint Drop(Point point)
+        internal uint Drop(Point point, uint keys = 0)
         {
             uint effect = 7;
-            Marshal.ThrowExceptionForHR(drop(target, data, 0, new OitPoint(point), ref effect));
+            Marshal.ThrowExceptionForHR(drop(target, data, keys, new OitPoint(point), ref effect));
             entered = false;
             return effect;
         }
+        internal nint Data => data;
         internal void Leave()
         {
             if (!entered) return;

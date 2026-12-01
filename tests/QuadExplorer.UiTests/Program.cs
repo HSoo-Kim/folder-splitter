@@ -272,6 +272,12 @@ internal static partial class Program
                 Console.WriteLine($"DISPLAY_SCALE_RESULT checks={checks} failures={failures}");
                 return failures == 0 ? 0 : 1;
             }
+            if (args is ["--folder-tab-drop"])
+            {
+                RunFolderTabDropScenario(root);
+                Console.WriteLine($"FOLDER_TAB_DROP_RESULT checks={checks} failures={failures}");
+                return failures == 0 ? 0 : 1;
+            }
             if (args is ["--native-open-selection"])
             {
                 RunNativeOpenSelectionScenario(root);
@@ -448,6 +454,7 @@ internal static partial class Program
             RunNativeScrollbarScenario(root);
             RunNativeOpenSelectionScenario(root);
             RunOpenInTabScenario(root);
+            RunFolderTabDropScenario(root);
             RunNativeFolderTabMenuScenario(root);
             RunFolderOpenScenario(root);
             RunDisplayScaleScenario(root);
