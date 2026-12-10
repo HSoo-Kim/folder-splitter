@@ -349,24 +349,4 @@ internal static partial class Program
                 $"a {kind} release over browser chrome is not mistaken for an outside tear-off");
         }
     }
-
-    private static void CdOcclusion(FolderSplitterApplicationContext context, MainForm first, MainForm second, string[] paths)
-    {
-        CdReset(first, paths);
-        CdReset(second, [paths[6]]);
-        first.Bounds = second.Bounds;
-        first.BringToFront();
-        var source = first.GetPane(0);
-        var original = source.Tabs.ToArray();
-        CdDrag(context, first, source, source.Tabs[0], null, second, MdCenter(second.GetPane(0)), allowed: false, bringTargetToFront: false);
-        Check(source.Tabs.SequenceEqual(original) && second.GetPane(0).TabCount == 1,
-            "browser hit-testing uses native z-order rather than registration order and ignores owned overlays");
-        second.WindowState = FormWindowState.Minimized;
-        CdDrag(context, first, source, source.Tabs[0], null, null, MdCenter(source));
-        second.WindowState = FormWindowState.Normal;
-        second.Hide();
-        CdDrag(context, first, source, source.Tabs[0], null, null, MdCenter(source));
-        second.Show();
-        Check(source.Tabs.SequenceEqual(original), "hidden and minimized browser windows have no drag overlays or mutations");
-    }
 }

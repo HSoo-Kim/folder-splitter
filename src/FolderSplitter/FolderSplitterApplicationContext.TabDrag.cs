@@ -123,19 +123,50 @@ public sealed partial class FolderSplitterApplicationContext
     }
 
     // Enumerate the real desktop stack rather than registration order. Owned overlays are only
-    // transport surfaces; foreign windows and our dialogs must continue to occlude browser panes.
+    // transport surfaces; foreign windows and our dialogs must continue to occlude browser panes
+    // only where they actually receive input rather than over clipped-out or click-through regions.
     private MainForm? BrowserAt(Point point, TabDragSession drag)
     {
+        bool aboveOverlays = true;
         for (nint handle = GetTopWindow(0); handle != 0; handle = GetWindow(handle, 2))
         {
-            if (!IsWindowVisible(handle) || IsIconic(handle)
-                || drag.Overlays.Values.Any(overlay => !overlay.IsDisposed && overlay.Handle == handle)) continue;
+            if (IsDragOverlay(drag, handle)) { aboveOverlays = false; continue; }
+            if (!IsWindowVisible(handle) || IsIconic(handle)) continue;
             if (DwmGetWindowAttribute(handle, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0) continue;
-            if (!GetWindowRect(handle, out var bounds)
-                || point.X < bounds.Left || point.X >= bounds.Right || point.Y < bounds.Top || point.Y >= bounds.Bottom) continue;
+            if (!WindowOccludesPoint(handle, point, aboveOverlays ? drag : null)) continue;
             return windows.FirstOrDefault(window => EligibleDragWindow(window) && window.Handle == handle);
         }
         return null;
+    }
+
+    private static bool IsDragOverlay(TabDragSession drag, nint handle) =>
+        drag.Overlays.Values.Any(overlay => !overlay.IsDisposed && overlay.Handle == handle);
+
+    private static bool WindowOccludesPoint(nint handle, Point point, TabDragSession? overlaysBelow)
+    {
+        if (!GetWindowRect(handle, out var bounds)
+            || point.X < bounds.Left || point.X >= bounds.Right || point.Y < bounds.Top || point.Y >= bounds.Bottom)
+            return false;
+        int exStyle = GetWindowLong(handle, -20);
+        if ((exStyle & 0x00080000) != 0) // WS_EX_LAYERED
+        {
+            if ((exStyle & 0x00000020) != 0) return false; // WS_EX_TRANSPARENT
+            if (GetLayeredWindowAttributes(handle, out _, out byte alpha, out uint flags)
+                && (flags & 0x2) != 0 && alpha == 0) return false; // LWA_ALPHA == 0
+            if (overlaysBelow is not null && IsWindowEnabled(handle)
+                && IsDragOverlay(overlaysBelow, GetAncestor(WindowFromPoint(point), 2))) return false;
+        }
+        int regionType = GetWindowRgnBox(handle, out var regionBounds);
+        if (regionType == 0) return true;
+        if (regionType == 1) return false;
+        int localX = point.X - bounds.Left, localY = point.Y - bounds.Top;
+        if (localX < regionBounds.Left || localX >= regionBounds.Right
+            || localY < regionBounds.Top || localY >= regionBounds.Bottom) return false;
+        if (regionType == 2) return true;
+        nint region = CreateRectRgn(0, 0, 0, 0);
+        if (region == 0) return true;
+        try { return GetWindowRgn(handle, region) != 0 && PtInRegion(region, localX, localY); }
+        finally { DeleteObject(region); }
     }
 
     private static void CommitLocalDrag(TabDragSession drag, TabDropPlan drop)
@@ -186,6 +217,16 @@ public sealed partial class FolderSplitterApplicationContext
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out DragWindowRect bounds);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(nint window, int index);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint window, out uint key, out byte alpha, out uint flags);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
+    [DllImport("user32.dll")] private static extern int GetWindowRgnBox(nint window, out DragWindowRect bounds);
+    [DllImport("user32.dll")] private static extern int GetWindowRgn(nint window, nint region);
+    [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern bool PtInRegion(nint region, int x, int y);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint handle);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, uint attribute, out int value, int size);
     [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Point point, uint flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int kind, out uint x, out uint y);
