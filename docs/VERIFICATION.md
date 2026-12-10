@@ -1,3 +1,21 @@
+## Folder Splitter 0.8.30: 영역이 잘리거나 클릭을 통과시키는 최상위 창 아래에서 탭 분할
+
+화면 가장자리에 붙어 있는 다른 프로그램의 항상 위(`WS_EX_TOPMOST`) 위젯 창이 떠 있을 때, 탭을 끌어 창을 분할하거나 다른 영역으로 옮기는 동작이 막히는 문제가 있었습니다. 실제 실행 환경에서 `OpenBot.exe`의 항상 위 창은 전체 사각형이 `(577, 154, 1280, 602)`이지만 `SetWindowRgn`으로 우측 끝 `5×70px` 손잡이만 남기고 나머지를 잘라 두었으며, 클릭을 통과시키는 투명 오버레이 창(`WS_EX_LAYERED | WS_EX_TRANSPARENT`, `LWA_ALPHA=0`)도 함께 유지하고 있었습니다. Windows 자체(`WindowFromPoint`와 OLE 끌기)는 잘린 바깥 영역을 통과시켜 `TabDockOverlay`로 끌기를 넘겼지만, `FolderSplitterApplicationContext.BrowserAt`은 Z-order 순회 시 `GetWindowRect`만 검사해 Folder Splitter 오른쪽 분할 영역 대부분이 가려졌다고 오판했습니다.
+
+`BrowserAt`에 `WindowOccludesPoint` 판정을 추가해 실제로 입력을 받지 않는 창 영역을 건너뛰도록 했습니다.
+
+- `WS_EX_LAYERED | WS_EX_TRANSPARENT` 클릭 통과 창과 `LWA_ALPHA == 0` 완전 투명 레이어드 창은 가림에서 제외합니다.
+- 모든 `TabDockOverlay`보다 Z-order 상 위에 있는 레이어드 창(`LWA_COLORKEY` 또는 픽셀별 알파 `UpdateLayeredWindow`)은 Windows의 `WindowFromPoint`가 우리 `TabDockOverlay`로 통과하는 경우 가림에서 제외합니다.
+- `GetWindowRgnBox` / `GetWindowRgn` + `PtInRegion`으로 `NULLREGION`, `SIMPLEREGION`, `COMPLEXREGION` 바깥 영역은 제외하고, 실제 영역 내부와 불투명 창은 지금처럼 계속 가림으로 처리합니다.
+
+함께, 0.8.27에서 `UpdateChecker.RefreshShellIcon`이 `RecentItems.Target`을 호출하면서 `tests/QuadExplorer.Tests/QuadExplorer.Tests.csproj`가 `RecentItems.cs` 링크 누락으로 빌드되지 않던 문제를 고쳤습니다. `RecentItems.cs`가 `NameFilter`와 `ShellNative`에 묶이지 않도록 자체 문자열 매칭과 `Marshal.FreeCoTaskMem`을 쓰게 정리하고 `QuadExplorer.Tests.csproj`에 연결했습니다.
+
+비공개 데스크톱과 단위 검사에서 확인한 내용은 다음과 같습니다.
+
+- `tests/QuadExplorer.UiTests/TabDragOcclusionChecks.cs`에 실제 Win32 최상위 창을 띄우는 회귀 검사를 추가했습니다. 수정 전(`0.8.29`)에서는 `SIMPLEREGION` 잘림 최상위 창 아래 우측 가장자리 분할이 거부되어 실패(`MULTI_WINDOW_RESULT checks=714 failures=2`)했고, 수정 후에는 단순 영역 바깥·내부, 복합 영역(`COMPLEXREGION`) 빈 구멍·내부, 빈 영역(`NULLREGION`), 클릭 통과(`WS_EX_LAYERED | WS_EX_TRANSPARENT`), 알파 0(`LWA_ALPHA == 0`), 컬러키 투명(`LWA_COLORKEY`) 투명·불투명 자식, 일반 불투명 최상위 창까지 모두 통과했습니다(`--multi-window` 796/796, `--docking` 157/157).
+- 실행 중인 실제 `OpenBot` 창(`0x750F86`, `0x4F6051C`)과 `FolderSplitter` 창(`0x3605D6`)을 대상으로 컴파일된 `WindowOccludesPoint`를 직접 호출해 7/7 기대값(잘린 우측 분할 영역 `False`, 실제 보이는 우측 손잡이 `True`, 클릭 통과 창 `False`, `FolderSplitter` 본체 `True`)을 확인했습니다.
+- 단위 검사 및 관련 UI 검사: `QuadExplorer.Tests` 102/102, `PathSearch.Tests` 192개, `ExplorerFavorites.Tests` 통과, `--recent-items` 22/22, `--update-install` 10/10, `--update-notice` 86/86 통과. 현재 세션이 96 DPI 원격 환경이라 120 DPI 고정 검사가 포함된 전체 UI 일괄 실행은 생략하고 영향 범위 시나리오와 배포 단일 실행 파일 스모크를 실행했습니다.
+
 ## Folder Splitter 0.8.29: 탭 가운데에 놓아 그 폴더로 옮기기
 
 사용자 요청으로, 파일이나 폴더를 다른 탭에 놓으면 그 탭의 폴더로 들어가게 했습니다. 이동과 복사는 사용자가 고른 대로 파일 탐색기 규칙을 따릅니다. 같은 드라이브면 이동, 다른 드라이브면 복사, Ctrl은 복사, Shift는 이동입니다.
