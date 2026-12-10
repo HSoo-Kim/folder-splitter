@@ -38,14 +38,21 @@ internal static class RecentItems
             catch (ArgumentException) { continue; }
             string name = Path.GetFileName(target.TrimEnd('\\'));
             if (target.Length == 0 || !seen.Add(target) || Deleted(target, fixedRoots)
-                || filter.Count > 0 && !NameFilter.Matches(name.Length > 0 ? name : target, filter))
+                || filter.Count > 0 && !MatchesFilter(name.Length > 0 ? name : target, filter))
             {
-                ShellNative.ILFree(pidl);
+                Marshal.FreeCoTaskMem(pidl);
                 continue;
             }
             items.Add(pidl);
         }
         return items;
+    }
+
+    private static bool MatchesFilter(string name, IReadOnlyCollection<string> filter)
+    {
+        foreach (string fragment in filter)
+            if (!name.Contains(fragment, StringComparison.CurrentCultureIgnoreCase)) return false;
+        return true;
     }
 
     private static bool Deleted(string path, Dictionary<string, bool> fixedRoots)
@@ -66,7 +73,7 @@ internal static class RecentItems
         try
         {
             if (!Read(data, new char[32768], out nint pidl, out string target)) return "";
-            ShellNative.ILFree(pidl);
+            Marshal.FreeCoTaskMem(pidl);
             return target;
         }
         catch (ArgumentException) { return ""; }
