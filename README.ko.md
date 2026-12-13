@@ -4,6 +4,8 @@
 
 한 창에 **폴더를 최대 네 개까지** 나란히 열 수 있습니다. 영역마다 탭을 따로 쓰고, 주소창에서 파일 이름이나 경로의 일부로 검색할 수 있습니다.
 
+> **경로 검색 3.00ms** · [Windows 비교 시험](#search-speed)에서 응답 시간 중앙값은 Everything IPC(30.76ms)의 약 **10분의 1**이었습니다.
+
 | 다운로드 | 지원 환경 | 실행 방법 |
 | --- | --- | --- |
 | **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
@@ -36,10 +38,22 @@
 
 `↑`와 `↓`로 한 줄씩, `Page Up`과 `Page Down`으로 한 화면씩 이동하세요. 파일에 커서를 두고 `Enter`를 누르면 그 파일이 있는 폴더가 열리고 해당 파일이 선택됩니다. `Alt+P`로 사진이나 PDF를 미리 볼 수 있습니다.
 
+<a name="search-speed"></a>
+
+## Windows 검색 속도 비교
+
+Windows x64 PC 한 대에서 파일과 폴더 2,418,216개를 대상으로 같은 검색어 30개를 각각 30회씩 시험했습니다. 각 프로그램이 최대 51개 결과를 반환하는 데 걸린 시간의 중앙값입니다.
+
+| 검색어 유형 | Folder Splitter 0.9.0 | Everything 1.4.1.1032 (IPC) |
+| --- | ---: | ---: |
+| 경로 포함 9개 | **3.00ms** | 30.76ms |
+| 이름만 21개 | 4.35ms | **4.23ms** |
+| 전체 30개 | **4.23ms** | 4.62ms |
+
+Folder Splitter는 앱 안에서 결과를 관련도순으로 정렬했습니다. Everything은 EFU 파일 목록을 검색했고, 이름순 결과를 외부 프로그램으로 전달하는 시간(IPC)도 포함했습니다. 색인 생성과 화면 표시 시간은 제외했습니다. [측정 방법과 추가 결과](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#performance)
+
 ## Windows 0.9.0의 변경 사항
 
 주소창에서 한글 파일명이나 경로를 검색할 때 일치할 가능성이 없는 폴더를 먼저 거릅니다. 분할 크기를 조절할 때 파일 목록을 다시 그리는 횟수를 줄였고, 사진 미리보기용 썸네일은 백그라운드에서 불러옵니다.
-
-Windows x64 PC 한 대에서 2,418,216개 항목을 대상으로 900회 검색했습니다. 최대 51개 결과를 받아 오기까지 걸린 시간의 중앙값은 **4.42ms**였습니다. 색인을 만들고 화면에 결과를 그리는 시간은 제외했습니다. [측정 방법](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#performance)
 
 [단축키](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#shortcuts) · [설정과 백업](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#settings) · [소스 빌드](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#build) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT 라이선스](LICENSE)

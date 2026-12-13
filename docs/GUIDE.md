@@ -49,9 +49,21 @@ The index skips the contents of the Windows folder, `ProgramData`, each user's `
 
 ### How we measured search time
 
-On one Windows x64 PC, we loaded the same 0.9.0 index of 2,418,216 entries for three runs. We called `IndependentSearchBackend.QueryAsync` with six priority folders and 30 queries covering names, Korean text and partial paths. The address bar displays 50 hits and requests one extra to check for more.
+The [README comparison](../README.md#search-speed) measures time to the first page of matches on one Windows x64 PC on December 14, 2026 (KST). We requested up to 51 results because the address bar shows 50 and checks for one more. Timing excludes startup, indexing, typing delay and screen rendering.
 
-We used 21 name queries and 9 path queries. Eight of the 30 had no matches in this index. Each run used a different shuffle, two warm-up passes and ten timed passes. Across 900 timed requests, the median was **4.42 ms** and the 95th percentile was **13.33 ms**. Timing includes ranking and returning up to 51 hits. It excludes startup, indexing, typing delay and drawing results. Query mix and system load can change the numbers.
+- **Same items.** We exported a snapshot of Folder Splitter’s index to [Everything 1.4.1.1032 x64](https://www.voidtools.com/downloads/) as an [EFU file list](https://www.voidtools.com/support/everything/file_lists/). All 2,418,216 paths and types matched, including 2,164,576 files and 253,640 folders.
+- **Different ways to fetch results.** Folder Splitter 0.9.0 called `IndependentSearchBackend.QueryAsync` in process with six priority folders and ranked by relevance. Our test client requested name-sorted results from Everything over IPC, using `path:` for path fragments. That time includes the IPC round trip. Results describe this setup and cannot establish either app’s desktop UI speed or performance on a live NTFS index.
+- **Paired runs.** We shuffled 21 name queries and 9 path queries with seeds 42, 683 and 2026. Each run included two warm-up passes and ten timed passes. Each program went first equally often. The table pools 900 requests per program. Comparing each query’s median separately, Folder Splitter was faster for 14 queries and Everything for 16.
+
+#### Checking the path results
+
+Eight queries had no matches, including five path queries. Restricting the comparison to the four paths with hits gave medians of **3.03 ms** for Folder Splitter and **30.91 ms** for Everything IPC.
+
+We also sampled 48 name fragments and 48 path fragments with matches from the index. For two path queries the first pages returned different counts. The other 46 had medians of **2.72 ms** and **31.53 ms** respectively. Including all 48 gave 2.72 ms and 31.47 ms. The complete, untruncated sets of paths and types agreed for all 126 queries. The first pages can differ because of ranking and path selection rules.
+
+#### Standalone timing and data
+
+In a separate 900-request run with Folder Splitter alone, the median was **4.42 ms** and the 95th percentile was **13.33 ms**. The paired run supplies the README figures. [View the summary by run and query type](search-evidence/windows-0.9.0-summary.csv). Medians use the two middle times for even sample counts. The 95th percentile uses the nearest rank.
 
 <a name="files"></a>
 

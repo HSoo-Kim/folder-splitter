@@ -4,6 +4,8 @@
 
 1 つのウィンドウに**最大 4 つのフォルダー**を並べ、ペインごとにタブを開けます。アドレスバーに名前やパスの一部を入力すると、ファイルやフォルダーを探せます。
 
+> [Windows での比較](#search-speed)で、**パス検索の応答時間の中央値は 3.00 ミリ秒**でした。Everything の IPC 経由での 30.76 ミリ秒の約 10 分の 1 です。
+
 | ダウンロード | 動作環境 | 起動方法 |
 | --- | --- | --- |
 | **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
@@ -36,10 +38,22 @@
 
 `↑` と `↓` で 1 行ずつ、`Page Up` と `Page Down` で 1 画面ずつ移動します。ファイルを選んで `Enter` を押すと、保存先のフォルダーが開き、そのファイルが選択されます。`Alt+P` で写真や PDF をプレビューできます。
 
+<a name="search-speed"></a>
+
+## Windows での検索速度の比較
+
+Windows x64 の PC 1 台で、同じ 2,418,216 件のファイルとフォルダーを対象に 30 種類の検索語を各 30 回試しました。表は最大 51 件の結果を取得するまでの時間の中央値です。
+
+| 検索語の種類 | Folder Splitter 0.9.0 | Everything 1.4.1.1032 (IPC) |
+| --- | ---: | ---: |
+| パスを含む 9 種類 | **3.00 ms** | 30.76 ms |
+| 名前のみ 21 種類 | 4.35 ms | **4.23 ms** |
+| 全 30 種類 | **4.23 ms** | 4.62 ms |
+
+Folder Splitter はアプリ内で関連度順に並べます。Everything は EFU ファイルリストを検索し、名前順の結果を IPC で返す時間も含みます。インデックス作成と画面描画の時間は除いています。 [測定方法と追加の検証結果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#performance)
+
 ## Windows 版 0.9.0 の変更点
 
 ファイル名やパスの検索が速くなりました。ペインのサイズ変更時の再描画を減らし、写真のプレビュー用サムネイルをバックグラウンドで読み込みます。
-
-Windows x64 の PC 1 台で、2,418,216 件のインデックスに対して 900 回検索しました。検索 API が最大 51 件を返すまでの時間の中央値は **4.42 ミリ秒** でした。インデックス作成と画面描画の時間は含みません。[測定方法](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#performance)
 
 [ショートカット](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#shortcuts) · [設定とバックアップ](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#settings) · [ビルド手順](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#build) · [リリースノート（韓国語）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT ライセンス](LICENSE)

@@ -4,6 +4,8 @@
 
 在一个窗口中并排查看**最多四个文件夹**，每个窗格都有独立的标签页。在地址栏输入部分名称或路径，就能查找文件和文件夹。
 
+> 在这次 [Windows 对比测试](#search-speed)中，**路径搜索的响应时间中位数为 3.00 毫秒**，约为通过 Everything IPC 测得的 30.76 毫秒的**十分之一**。
+
 | 下载 | 系统要求 | 启动方法 |
 | --- | --- | --- |
 | **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
@@ -36,10 +38,22 @@
 
 按 `↑` 或 `↓` 逐行移动，按 `Page Up` 或 `Page Down` 翻页。选中文件后按 `Enter`，应用会打开所在文件夹并选中该文件。按 `Alt+P` 可以预览照片或 PDF。
 
+<a name="search-speed"></a>
+
+## Windows 搜索速度对比
+
+在同一台 Windows x64 电脑上，使用相同的 2,418,216 个文件和文件夹，对 30 组查询各测试 30 次。下表为返回最多 51 项结果的耗时中位数。
+
+| 查询类型 | Folder Splitter 0.9.0 | Everything 1.4.1.1032 (IPC) |
+| --- | ---: | ---: |
+| 包含路径的 9 组 | **3.00 ms** | 30.76 ms |
+| 仅名称的 21 组 | 4.35 ms | **4.23 ms** |
+| 全部 30 组 | **4.23 ms** | 4.62 ms |
+
+Folder Splitter 在应用内按相关性排序。Everything 搜索 EFU 文件列表，计时包括通过 IPC 将按名称排序的结果传回测试程序的时间。两者均不计建立索引和绘制界面的时间。 [测试方法与补充结果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#performance)
+
 ## Windows 0.9.0 的变化
 
 按名称和路径搜索的速度更快了。调整窗格大小时，应用减少了文件列表的重绘次数。预览照片时，缩略图会在后台加载。
-
-在一台 Windows x64 电脑上，对含 2,418,216 个项目的索引执行了 900 次搜索。搜索 API 返回最多 51 项结果的耗时中位数为 **4.42 毫秒**，不含建立索引和绘制结果的时间。[测试方法](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#performance)
 
 [快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT 许可证](LICENSE)

@@ -4,6 +4,8 @@
 
 View **up to four folders** side by side, each with its own tabs. Type part of a name or path in the address bar to find a file or folder.
 
+> **3.00 ms for path searches** in our [Windows benchmark](#search-speed) — about one tenth of the 30.76 ms median via Everything IPC.
+
 | Download | Requirements | First launch |
 | --- | --- | --- |
 | **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
@@ -36,10 +38,22 @@ Press `Ctrl+L` to search the names and paths indexed on local drives. Use `Ctrl+
 
 Move one row with `↑` or `↓`, or one screen with `Page Up` or `Page Down`. Select a file and press `Enter` to open its folder with the file selected. Press `Alt+P` to preview a photo or PDF.
 
+<a name="search-speed"></a>
+
+## Search speed on Windows
+
+We ran 30 queries against the same 2,418,216 files and folders on one Windows x64 PC. The table shows median response times for up to 51 results across 900 paired requests.
+
+| Query type | Folder Splitter 0.9.0 | Everything 1.4.1.1032 (IPC) |
+| --- | ---: | ---: |
+| Paths (9) | **3.00 ms** | 30.76 ms |
+| Names only (21) | 4.35 ms | **4.23 ms** |
+| All queries (30) | **4.23 ms** | 4.62 ms |
+
+Folder Splitter ranked results in the app. Everything searched an EFU file list and returned results by name over IPC. These times exclude indexing and screen rendering. [Test method and additional results](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#performance)
+
 ## What's new in Windows 0.9.0
 
 The address bar skips folders that cannot contain a matching name or path. Resizing a pane takes fewer redraws, and photo thumbnails load in the background.
-
-On one Windows x64 PC with 2,418,216 indexed items, the search API returned up to 51 results in a median of **4.42 ms** across 900 requests. This excludes indexing and drawing the results. [How we measured](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#performance)
 
 [Shortcuts](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#shortcuts) · [Settings and backups](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#settings) · [Build from source](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#build) · [Release notes (Korean)](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT license](LICENSE)
