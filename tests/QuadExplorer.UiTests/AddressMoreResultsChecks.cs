@@ -73,8 +73,16 @@ internal static partial class Program
                     "page assertion rejects a missing footer and an unexpanded page masquerading as 200 hits");
                 var first = Paths();
                 string current = pane.CurrentPath;
+                int pageStep = Math.Max(1, Rows().ClientSize.Height / Rows().ItemHeight - 1);
+                await MoreKey(address, Keys.PageDown);
+                Check(Rows().SelectedIndex == pageStep && address.Focused && address.Text == "pagetest-",
+                    "Page Down moves one visible page with one row of overlap and keeps typing focus");
+                await MoreKey(address, Keys.PageUp);
+                Check(Rows().SelectedIndex == 0 && pane.CurrentPath == current,
+                    "Page Up returns to the first row without navigating");
                 SearchHit retainedHit = pane.SearchCandidates[49];
-                await MoreIconSignal(Popup(), retainedHit);
+                // Offscreen icons load into the cache without invalidating the visible rows.
+                await WaitForAddressIcon(Popup(), retainedHit);
                 for (int i = 0; i < 55; i++) await MoreKey(address, Keys.Down);
                 Check(Rows().SelectedIndex == 50 && Popup().MoreSelected,
                     "Down from first hit reaches the More footer and clamps there");
@@ -95,7 +103,7 @@ internal static partial class Program
                 }
                 finally { pane.CandidatesUpdated -= preservedIcon; }
                 Check(retainedAtPresentation, "hit 49 keeps its loaded icon in the exact UI turn that the 200-hit page is presented");
-                await MoreIconSignal(Popup(), pane.SearchCandidates[50]);
+                await WaitForAddressIcon(Popup(), pane.SearchCandidates[50]);
                 using (var laterIcon = Popup().CopyIcon(pane.SearchCandidates[50]))
                     Check(laterIcon is not null, "newly appended hit 50 still receives an icon after preserving earlier icons");
                 Check(Page(200, More()) && pane.CurrentPath == current && address.Focused,
@@ -117,10 +125,12 @@ internal static partial class Program
                     "second expansion preserves 200 hits and ends at 500 hits with only a limit note");
                 Check(Rows().SelectedIndex == 200 && Rows().ClientRectangle.Contains(Rows().GetItemRectangle(200)),
                     "500-hit expansion selects and reveals the first new hit");
-                await MoreIconSignal(Popup(), pane.SearchCandidates[499]);
+                await WaitForAddressIcon(Popup(), pane.SearchCandidates[499]);
                 using (var icon = Popup().CopyIcon(pane.SearchCandidates[499]))
                     Check(icon is not null, "the 500th hit receives its Shell icon, not just the first page");
                 Rows().SelectedIndex = 499;
+                await MoreKey(address, Keys.PageDown);
+                Check(Rows().SelectedIndex == 499 && address.Focused, "Page Down skips the non-selectable limit note");
                 await MoreKey(address, Keys.Down);
                 Check(Rows().SelectedIndex == 499 && !Popup().MoreSelected,
                     "Down at the last real hit cannot select the limit note");
@@ -249,6 +259,9 @@ internal static partial class Program
                 Rows().SelectedIndex = 50;
                 await MoreKey(address, Keys.Enter);
                 await backend.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await MoreKey(address, Keys.Enter);
+                Check(Page(50, More()) && Rows().SelectedIndex == 50,
+                    "repeated Enter while More is loading cannot skip a page");
                 await Search(pane, address, "newer-only");
                 var newer = Paths();
                 Check(Page(1, null) && newer.Single().EndsWith("newer-only.txt", StringComparison.Ordinal),
@@ -329,20 +342,6 @@ internal static partial class Program
             SendMessage(rows.Handle, 0x203, 1, point);
             SendMessage(rows.Handle, 0x202, 0, point);
         }
-    }
-
-    private static async Task MoreIconSignal(AddressCandidates popup, SearchHit hit)
-    {
-        var rows = popup.Controls.OfType<ListBox>().Single();
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Probe(object? sender, InvalidateEventArgs e)
-        {
-            using var icon = popup.CopyIcon(hit);
-            if (icon is not null) done.TrySetResult();
-        }
-        rows.Invalidated += Probe;
-        try { Probe(null, new InvalidateEventArgs(Rectangle.Empty)); await done.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
-        finally { rows.Invalidated -= Probe; }
     }
 
     private static void MoreCapture(AddressCandidates popup, string name)

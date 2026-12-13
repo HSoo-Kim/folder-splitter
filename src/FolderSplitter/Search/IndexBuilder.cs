@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace QuadExplorer.Search;
 
 internal sealed class IndexBuilder
@@ -12,9 +14,11 @@ internal sealed class IndexBuilder
 
     private readonly string[] _roots;
     private readonly string _storePath;
-    private readonly Dictionary<string, IndexDirectory> _directories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _storeDirectory;
+    private Dictionary<string, IndexDirectory> _directories = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _denied = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _transient = new(StringComparer.OrdinalIgnoreCase);
+    private IndexDirectory[]? _publishedDirectories;
     private readonly IndexScope _scope;
     private readonly System.Text.StringBuilder _packed = new();
 
@@ -22,21 +26,29 @@ internal sealed class IndexBuilder
     {
         _roots = roots;
         _storePath = storePath;
+        _storeDirectory = Path.GetDirectoryName(storePath);
         _scope = (scope ?? IndexScope.ForSystem(roots)).Without(roots);
         if (snapshot is not null)
+        {
+            _directories.EnsureCapacity(snapshot.Directories.Length);
             foreach (var directory in snapshot.Directories)
                 _directories[directory.Path] = directory;
+            if (_directories.Count == snapshot.Directories.Length) _publishedDirectories = snapshot.Directories;
+        }
     }
 
     internal FileIndex Build(CancellationToken cancellationToken)
     {
-        var previous = _directories.Values.ToArray();
-        _directories.Clear();
+        // Keep the published snapshot readable during the scan. Unchanged folders
+        // can share their immutable packed names with the new snapshot.
+        var previous = _directories;
+        _directories = new(previous.Count, previous.Comparer);
+        _publishedDirectories = null;
         _denied.Clear();
         _transient.Clear();
         foreach (var root in _roots)
-            ReadTree(root, cancellationToken);
-        RestoreTransient(previous);
+            ReadTree(root, cancellationToken, previous);
+        RestoreTransient(previous.Values);
         return Snapshot();
     }
 
@@ -77,11 +89,11 @@ internal sealed class IndexBuilder
         return Snapshot();
     }
 
-    internal bool IsExcluded(string path) =>
-        _scope.IsInsideSkipped(path)
-        || path.Equals(_storePath, StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith(_storePath + ".", StringComparison.OrdinalIgnoreCase)
-        && path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
+    internal bool IsExcluded(string path) => _scope.IsInsideSkipped(path) || IsStoreFile(path, _storePath);
+
+    private static bool IsStoreFile(ReadOnlySpan<char> path, ReadOnlySpan<char> store) =>
+        path.StartsWith(store, StringComparison.OrdinalIgnoreCase)
+        && (path.Length == store.Length || path[store.Length] == '.' && path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
 
     private bool IsInScope(string path) => _roots.Any(root => IsWithin(path, root));
 
@@ -137,10 +149,23 @@ internal sealed class IndexBuilder
         catch (UnauthorizedAccessException) { RemoveTree(path); _denied.Add(path); return false; }
     }
 
+    // Reuse the published array across watcher batches that leave no changes.
+    // Never mutate that array: a concurrent search may still be reading it.
+    private void StoreDirectory(IndexDirectory directory)
+    {
+        _publishedDirectories = null;
+        _directories[directory.Path] = directory;
+    }
+
+    private void RemoveDirectory(string path)
+    {
+        if (_directories.Remove(path)) _publishedDirectories = null;
+    }
+
     private void RemoveTree(string path)
     {
         foreach (var key in _directories.Keys.Where(key => IsWithin(key, path)).ToArray())
-            _directories.Remove(key);
+            RemoveDirectory(key);
         _denied.RemoveWhere(key => IsWithin(key, path));
         _transient.RemoveWhere(key => IsWithin(key, path));
     }
@@ -155,14 +180,15 @@ internal sealed class IndexBuilder
             {
                 if (_transient.Contains(path))
                 {
-                    _directories[directory.Path] = directory;
+                    StoreDirectory(directory);
                     break;
                 }
             }
         }
     }
 
-    private void ReadTree(string root, CancellationToken cancellationToken)
+    private void ReadTree(string root, CancellationToken cancellationToken,
+        Dictionary<string, IndexDirectory>? previous = null)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -171,7 +197,7 @@ internal sealed class IndexBuilder
             cancellationToken.ThrowIfCancellationRequested();
             if (_scope.SkipsContentsOf(directory) && !_roots.Contains(directory, StringComparer.OrdinalIgnoreCase))
             {
-                _directories.Remove(directory);
+                RemoveDirectory(directory);
                 continue;
             }
             try
@@ -182,10 +208,10 @@ internal sealed class IndexBuilder
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     if (_roots.Contains(directory, StringComparer.OrdinalIgnoreCase))
-                        _directories[directory] = new IndexDirectory(directory, "", 0);
+                        StoreDirectory(new IndexDirectory(directory, "", 0));
                     continue;
                 }
-                foreach (var child in ReadDirectory(directory, cancellationToken, hasIndexedDescendants: false))
+                foreach (var child in ReadDirectory(directory, cancellationToken, hasIndexedDescendants: false, previous))
                     pending.Push(child);
             }
             catch (UnauthorizedAccessException)
@@ -203,27 +229,21 @@ internal sealed class IndexBuilder
         }
     }
 
-    private List<string> ReadDirectory(string path, CancellationToken cancellationToken, bool hasIndexedDescendants = true)
+    private List<string> ReadDirectory(string path, CancellationToken cancellationToken, bool hasIndexedDescendants = true,
+        Dictionary<string, IndexDirectory>? previous = null)
     {
+        // The folder itself remains searchable, but none of its children should enter the index.
+        if (hasIndexedDescendants && (_scope.SkipsContentsOf(path) || _scope.IsInsideSkipped(path))) return [];
         _packed.Clear();
         var count = 0;
         var children = new List<string>();
+        bool containsStore = path.Equals(_storeDirectory, StringComparison.OrdinalIgnoreCase);
         _denied.Remove(path);
         _transient.Remove(path);
         try
         {
-            foreach (var info in new DirectoryInfo(path).EnumerateFileSystemInfos("*", Options))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (IsExcluded(info.FullName))
-                    continue;
-                var isDirectory = (info.Attributes & FileAttributes.Directory) != 0;
-                IndexDirectory.Append(_packed, info.Name, isDirectory);
-                count++;
-                if (isDirectory && ((info.Attributes & FileAttributes.ReparsePoint) == 0 || info.LinkTarget is null)
-                    && !_scope.SkipsContentsOf(info.FullName))
-                    children.Add(info.FullName);
-            }
+            foreach (var child in new FileSystemEnumerable<string?>(path, AddEntry, Options))
+                if (child is not null) children.Add(child);
         }
         catch (UnauthorizedAccessException)
         {
@@ -242,10 +262,34 @@ internal sealed class IndexBuilder
             _transient.Add(path);
             return [];
         }
-        _directories[path] = new IndexDirectory(path, _packed.ToString(), count);
+        // Always enumerate first, including after an offline change. Compare spelling
+        // and entry order exactly so a case-only rename also replaces the record.
+        if ((previous ?? _directories).TryGetValue(path, out var old) && old.Path == path
+            && old.Count == count && _packed.Equals(old.Packed.AsSpan()))
+        {
+            if (previous is not null) StoreDirectory(old);
+        }
+        else
+            StoreDirectory(new IndexDirectory(path, _packed.ToString(), count));
         return children;
+
+        // Pack file names directly from the enumeration buffer. Only folders to
+        // be traversed need full paths, and only reparse points need LinkTarget.
+        string? AddEntry(ref FileSystemEntry entry)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (containsStore && IsStoreFile(entry.FileName, Path.GetFileName(_storePath.AsSpan()))) return null;
+            IndexDirectory.Append(_packed, entry.FileName, entry.IsDirectory);
+            count++;
+            if (!entry.IsDirectory || hasIndexedDescendants) return null;
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null)
+                return null;
+            string child = entry.ToFullPath();
+            return _scope.SkipsContentsOf(child) ? null : child;
+        }
     }
 
     private FileIndex Snapshot() => new(_roots.Where(root => _directories.ContainsKey(root) || _denied.Contains(root)).ToArray(),
-        _directories.Values.ToArray(), _denied.Order(StringComparer.OrdinalIgnoreCase).ToArray(), DateTime.UtcNow);
+        _publishedDirectories ??= _directories.Values.ToArray(),
+        _denied.Order(StringComparer.OrdinalIgnoreCase).ToArray(), DateTime.UtcNow);
 }

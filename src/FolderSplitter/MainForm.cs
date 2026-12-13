@@ -206,7 +206,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font(UiFace, UiPoints);
-        Theme.ListFont = ListFontChoice();
+        Theme.ListFont = Theme.ListFontChoice(fontFamily, textSize);
         UpdateVersionText();
         languageBindings.Add(UpdateVersionText);
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -591,7 +591,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private ExplorerPane Active => panes[activePane];
     private IReadOnlyList<string> SearchRoots() => new[] { Active.CurrentPath }
-        .Concat(panes.SelectMany(p => p.CaptureState().Tabs)).Concat(favorites)
+        .Concat(panes.SelectMany(p => p.Tabs).Select(tab => tab.Host?.LocationPath).OfType<string>()).Concat(favorites)
         .Concat(panes.SelectMany(p => p.RecentPaths))
         .Concat(folderVisits.Frequent())
         .Where(Path.IsPathRooted).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -1192,10 +1192,6 @@ public sealed partial class MainForm : Form, IMessageFilter
     internal string? UiFontFamily => fontFamily;
     internal string TextSize => textSize;
 
-    private (string, float)? ListFontChoice() => fontFamily is null && textSize == "normal" ? null
-        : (fontFamily ?? SystemFonts.IconTitleFont!.Name,
-            SystemFonts.IconTitleFont!.SizeInPoints + textSize switch { "small" => -0.75f, "large" => 1.5f, _ => 0f });
-
     private static bool FontInstalled(string face)
     {
         try { using var family = new FontFamily(face); return true; }
@@ -1673,7 +1669,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private void UpdateVersionText()
     {
-        string current = "v" + UpdateChecker.Current.ToString(3);
+        string current = "v" + UpdateChecker.DisplayVersion;
         updateProgressBar.AccessibleName = text.T("Update progress");
         updateProgressBar.Visible = updating;
         if (updating)
@@ -2340,6 +2336,21 @@ public sealed partial class MainForm : Form, IMessageFilter
             split.DoubleClick += (_, _) => EqualizeSplits();
             return split;
         }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        // Each nested splitter moves its panels in several steps. Resize the Shell
+        // views once at the final positions, still synchronously before painting.
+        if (!ready || deferPanePlacement || paneCells.Count < 2)
+        {
+            base.OnResize(e);
+            return;
+        }
+        deferPanePlacement = true;
+        try { base.OnResize(e); }
+        finally { deferPanePlacement = false; }
+        PlacePanes();
     }
 
     // A visible pane covers its layout cell: the host itself for a single pane, otherwise a split panel.

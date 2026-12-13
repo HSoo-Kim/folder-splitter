@@ -42,6 +42,7 @@ internal static partial class Program
                     Check((ScrollInfo(list, -5).State & 0x18000) == 0 && (ScrollInfo(list, -6).State & 0x18000) == 0,
                         theme + " overflow fixture has both native scrollbars");
                     ScrollCapture(list, $"{theme}-{separators}");
+                    if (theme == "light" && !separators) CheckScrollbarPointerPaint(host, list);
                     var vertical = ScrollInfo(list, -5);
                     int vx = (vertical.Bounds.Left + vertical.Bounds.Right) / 2;
                     int vy = vertical.Bounds.Top + (vertical.ThumbTop + vertical.ThumbBottom) / 2;
@@ -120,6 +121,14 @@ internal static partial class Program
                 Check((ScrollInfo(list, -5).State & 0x18000) != 0 && (ScrollInfo(list, -6).State & 0x18000) == 0,
                     "few items in narrow window need only horizontal scrollbar");
                 ScrollCapture(list, "horizontal-only");
+                foreach (bool withLines in new[] { true, false })
+                {
+                    host.SetDetailsAppearance(withLines, true);
+                    await NativeAppearanceIdle(() => form.Width = 2000);
+                    Check((ScrollInfo(list, -6).State & 0x18000) != 0, $"no horizontal bar at wide width, separators={withLines}");
+                    await NativeAppearanceIdle(() => form.Width = 620);
+                    Check((ScrollInfo(list, -6).State & 0x18000) == 0, $"horizontal bar at narrow width, separators={withLines}");
+                }
                 await NativeAppearancePopulated(host, () => host.Navigate(folder), 100);
                 list = NativeAppearanceList(host);
                 await NativeAppearanceIdle(() => SendMessage(list, 0x101E, 0, 850));
@@ -215,10 +224,7 @@ internal static partial class Program
         foreach (int axis in new[] { -6, -5 })
         {
             bool vertical = axis == -5;
-            var visual = (NativeWindow?)typeof(ShellViewHost)
-                .GetField(vertical ? "verticalScrollbar" : "horizontalScrollbar",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .GetValue(host);
+            var visual = ScrollVisual(host, vertical);
             var bar = ScrollInfo(list, axis);
             bool visible = (bar.State & 0x18000) == 0;
             string context = $"{name} axis={axis}";
@@ -278,11 +284,44 @@ internal static partial class Program
         }
     }
 
+    private static NativeWindow? ScrollVisual(ShellViewHost host, bool vertical) =>
+        (NativeWindow?)typeof(ShellViewHost).GetField(vertical ? "verticalScrollbar" : "horizontalScrollbar",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(host);
+
+    private sealed class ScrollPaintCounter : NativeWindow
+    {
+        internal int Paints { get; private set; }
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x000F) Paints++;
+            base.WndProc(ref message);
+        }
+    }
+
+    private static void CheckScrollbarPointerPaint(ShellViewHost host, nint list)
+    {
+        var bar = ScrollInfo(list, -5);
+        nint point = (nint)(((bar.Bounds.Top + bar.ThumbTop + 1) << 16) | ((bar.Bounds.Left + 1) & 0xFFFF));
+        var counter = new ScrollPaintCounter();
+        SendMessage(list, 0x0200, 0, 0);
+        counter.AssignHandle(ScrollVisual(host, true)!.Handle);
+        try
+        {
+            for (int i = 0; i < 50; i++) SendMessage(list, 0x0200, 0, (100 << 16) | (100 + i));
+            Check(counter.Paints == 0, "moving over files does not repaint an unchanged scrollbar");
+            SendMessage(list, 0x00A0, 7, point);
+            int entered = counter.Paints;
+            for (int i = 0; i < 50; i++) SendMessage(list, 0x00A0, 7, point);
+            Check(entered > 0 && counter.Paints == entered, "entering a scrollbar expands it once per hover");
+            SendMessage(list, 0x02A2, 0, 0);
+            Check(counter.Paints > entered, "leaving the scrollbar repaints the collapsed thumb");
+        }
+        finally { counter.ReleaseHandle(); }
+    }
+
     private static Bitmap? ScrollVisualImage(ShellViewHost host, bool vertical, string name)
     {
-        var visual = (NativeWindow?)typeof(ShellViewHost)
-            .GetField(vertical ? "verticalScrollbar" : "horizontalScrollbar",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(host);
+        var visual = ScrollVisual(host, vertical);
         if (visual is null || !DemoIsVisible(visual.Handle)) return null;
         ScrollWindowRect(visual.Handle, out var bounds);
         var image = new Bitmap(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);

@@ -179,6 +179,11 @@ public sealed partial class ExplorerPane : UserControl
                 candidates.MoveSelection(e.KeyCode == Keys.Down ? 1 : -1);
                 e.SuppressKeyPress = true;
             }
+            else if (candidates.Visible && e.KeyData is Keys.PageDown or Keys.PageUp)
+            {
+                candidates.MovePage(e.KeyCode == Keys.PageDown ? 1 : -1);
+                e.SuppressKeyPress = true;
+            }
             else if (e.KeyCode == Keys.Enter)
             {
                 if (candidates.Visible && candidates.MoreSelected) ShowMoreCandidates();
@@ -392,10 +397,10 @@ public sealed partial class ExplorerPane : UserControl
     // The "show more" row asks again for the next, larger page and selects the first new result.
     private async void ShowMoreCandidates()
     {
-        if (resultStep + 1 >= AddressCandidates.ResultLimits.Length || !candidates.Visible || !address.Focused) return;
+        if (searchCancellation is not null || resultStep + 1 >= AddressCandidates.ResultLimits.Length ||
+            !candidates.Visible || !address.Focused) return;
         resultStep++;
         pendingSelect = candidates.Hits.Count;
-        searchCancellation?.Cancel();
         await QueryCandidates();
     }
 
@@ -638,7 +643,8 @@ public sealed partial class ExplorerPane : UserControl
         if (index < 0 || index >= tabs.Count) return;
         if (ActiveTab != tabs[index]) { tabOpener = null; openerRunTabs.Clear(); }
         if (tabs[index].Group is { Collapsed: true } group) group.Collapsed = false;
-        if (selectedIndex >= 0 && selectedIndex < tabs.Count && tabs[selectedIndex].Host is { } previous) previous.Visible = false;
+        if (selectedIndex >= 0 && selectedIndex < tabs.Count && selectedIndex != index &&
+            tabs[selectedIndex].Host is { } previous) previous.Visible = false;
         selectedIndex = index;
         if (!preserveSelection)
         {
@@ -960,28 +966,34 @@ public sealed partial class ExplorerPane : UserControl
             int rowHeight = Math.Max(TextRenderer.MeasureText("가Ag", tabStrip.Font).Height, Scaled(16)) + Scaled(8);
             newTab.Size = new Size(Scaled(30), rowHeight);
             closePane.Size = new Size(Scaled(30), rowHeight);
-            int[] natural = tabs.Select(tab => Math.Clamp(TextWidth(tab.Button.Title) + chrome,
-                Scaled(110), Scaled(count == 1 ? 320 : 240))).ToArray();
+            Span<int> natural = stackalloc int[count]; // at most 32 tabs per pane
+            int minWidth = Scaled(110), maxWidth = Scaled(count == 1 ? 320 : 240);
+            int total = margin * count;
+            for (int i = 0; i < count; i++)
+            {
+                natural[i] = Math.Clamp(TextWidth(tabs[i].Button.Title) + chrome, minWidth, maxWidth);
+                total += natural[i];
+            }
             int available = Math.Max(0, tabStrip.ClientSize.Width - tabStrip.Padding.Horizontal
                 - newTab.Width - newTab.Margin.Horizontal - closePane.Width - closePane.Margin.Horizontal - Scaled(6));
-            int[] widths = natural;
+            int widthLimit = maxWidth;
             int shown = count;
-            if (count > 0 && natural.Sum() + margin * count > available)
+            if (total > available)
             {
-                int low = 0, high = natural.Max();
+                int low = 0, high = maxWidth;
                 while (low < high)
                 {
-                    int middle = (low + high + 1) / 2;
-                    if (natural.Sum(width => Math.Min(width, middle)) + margin * count <= available) low = middle;
+                    int middle = (low + high + 1) / 2, used = margin * count;
+                    foreach (int width in natural) used += Math.Min(width, middle);
+                    if (used <= available) low = middle;
                     else high = middle - 1;
                 }
-                if (low >= floor) widths = natural.Select(width => Math.Min(width, low)).ToArray();
+                if (low >= floor) widthLimit = low;
                 else
                 {
                     int room = Math.Max(0, available - Scaled(34));
                     shown = Math.Clamp(room / (floor + margin), 1, count);
-                    int each = Math.Max(floor, room / shown - margin);
-                    widths = natural.Select(width => Math.Min(width, each)).ToArray();
+                    widthLimit = Math.Max(floor, room / shown - margin);
                 }
             }
             int first = Math.Clamp(firstVisibleTab, 0, Math.Max(0, count - shown));
@@ -991,32 +1003,76 @@ public sealed partial class ExplorerPane : UserControl
             for (int i = 0; i < count; i++)
             {
                 var button = tabs[i].Button;
+                int width = Math.Min(natural[i], widthLimit);
                 button.Padding = new Padding(0, 0, button.CloseWidth, 0);
-                button.Size = new Size(widths[i], rowHeight);
-                button.Text = FitTitle(button.Title, widths[i] - chrome);
+                button.Size = new Size(width, rowHeight);
+                button.Text = FitTitle(button.Title, width - chrome);
                 button.ToolTipText = (tabs[i].Host?.LocationPath ?? text.T("New tab")) + Environment.NewLine
                     + text.T(i == selectedIndex ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W");
                 UpdateTabAccessibleName(tabs[i]);
                 button.Visible = i >= first && i < first + shown;
             }
-            tabList.Visible = shown < count;
-            foreach (var old in tabList.DropDownItems.Cast<ToolStripItem>().ToArray()) old.Dispose();
-            for (int i = 0; i < count; i++)
-            {
-                int index = i;
-                var item = new ToolStripMenuItem(tabs[i].Button.Title)
-                {
-                    Checked = i == selectedIndex, ToolTipText = tabs[i].Host?.LocationPath ?? ""
-                };
-                item.Click += (_, _) => SelectTab(index);
-                tabList.DropDownItems.Add(item);
-            }
+            UpdateTabList(shown < count);
         }
         finally
         {
             tabStrip.ResumeLayout();
             layingOutTabs = false;
         }
+    }
+
+    // Layout runs on every resize. Reuse overflow rows and bind them to the current
+    // tab rather than capturing an index that may change during a reorder.
+    private void UpdateTabList(bool visible)
+    {
+        tabList.Visible = visible;
+        if (!visible && !tabList.HasDropDownItems) return;
+        var items = tabList.DropDownItems;
+        int used = 0;
+        ToolStripMenuItem NextItem()
+        {
+            if (used == items.Count)
+            {
+                var item = new ToolStripMenuItem();
+                item.Click += SelectListedTab;
+                items.Add(item);
+            }
+            return (ToolStripMenuItem)items[used++];
+        }
+
+        TabGroup? previous = null;
+        if (visible)
+        {
+            foreach (var tab in tabs)
+            {
+                if (tab.Pinned) continue;
+                if (tab.Group is { } group && group != previous)
+                {
+                    var header = NextItem();
+                    header.Tag = null;
+                    header.Enabled = false;
+                    header.Checked = false;
+                    header.ForeColor = Theme.GroupColor(group.Color);
+                    header.ToolTipText = "";
+                    header.AccessibleName = header.Text = GroupLabel(group);
+                }
+                var item = NextItem();
+                item.Tag = tab;
+                item.Enabled = true;
+                item.ForeColor = Theme.Text;
+                item.Checked = tab == ActiveTab;
+                item.Text = tab.Group is null ? tab.Button.Title : "    " + tab.Button.Title;
+                item.ToolTipText = tab.Host?.LocationPath ?? "";
+                item.AccessibleName = tab.Button.AccessibleName;
+                previous = tab.Group;
+            }
+        }
+        while (items.Count > used) items[^1].Dispose();
+    }
+
+    private void SelectListedTab(object? sender, EventArgs e)
+    {
+        if (sender is ToolStripMenuItem { Tag: FolderTab tab }) SelectTab(tabs.IndexOf(tab));
     }
 
     private string FitTitle(string title, int width, bool pinned = false)
@@ -1528,6 +1584,7 @@ public sealed partial class ExplorerPane : UserControl
             CloseCandidates();
             if (search is not null) search.IndexChanged -= SearchIndexChanged;
             searchTimer.Dispose();
+            filterTimer.Dispose();
             selectionTimer.Dispose();
             folderSizeTimer.Dispose();
             dragHoverTimer.Dispose();

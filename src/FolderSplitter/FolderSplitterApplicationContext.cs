@@ -507,9 +507,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         if (State.ColorTheme == SessionStore.CustomTheme && State.CustomAccent is { } accent && State.CustomBackground is { } background)
             Theme.SetCustom(SessionStore.ParseColor(accent), SessionStore.ParseColor(background));
         else Theme.Set(State.ColorTheme);
-        Theme.ListFont = State.FontFamily is null && State.TextSize == "normal" ? null
-            : (State.FontFamily ?? SystemFonts.IconTitleFont!.Name,
-                SystemFonts.IconTitleFont!.SizeInPoints + (State.TextSize switch { "small" => -.75f, "large" => 1.5f, _ => 0f }));
+        Theme.ListFont = Theme.ListFontChoice(State.FontFamily, State.TextSize);
     }
 
     internal void RefreshFavorites()
@@ -728,7 +726,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         {
             ReleaseInfo? latest = await latestRelease(cancellation.Token);
             if (disposed || !State.CheckUpdates) return;
-            AvailableUpdate = latest is not null && latest.Version > UpdateChecker.Current ? latest : null;
+            AvailableUpdate = latest is not null && UpdateChecker.IsNewer(latest.Version) ? latest : null;
             foreach (var window in windows.ToArray()) window.RefreshUpdate();
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException

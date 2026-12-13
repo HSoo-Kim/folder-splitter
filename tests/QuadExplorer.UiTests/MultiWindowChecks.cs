@@ -728,39 +728,25 @@ internal static partial class Program
             var second = context.Windows[1];
             await MultiWindowReady(first);
             await MultiWindowReady(second);
-            (nint Header, nint List) Handles(MainForm window)
-            {
-                nint header = 0, list = 0;
-                EnumChildWindows(window.GetPane(0).ActiveView!.Handle, (child, _) =>
-                {
-                    var name = new System.Text.StringBuilder(32);
-                    GetClassName(child, name, name.Capacity);
-                    if (name.ToString() == "SysHeader32") header = child;
-                    else if (name.ToString() == "SysListView32") list = child;
-                    return true;
-                }, 0);
-                return (header, list);
-            }
-            var a = Handles(first);
-            var b = Handles(second);
-            var column = new HeaderRect();
-            HeaderItemRect(b.Header, 0x1207, 0, ref column);
+            nint firstList = NativeAppearanceList(first.GetPane(0).ActiveView!);
+            var b = await ReadyColumnDivider(second.GetPane(0).ActiveView!);
+            var column = b.Column;
             nint At(int x) => (nint)(((column.Top + column.Bottom) / 2 << 16) | (x & 0xFFFF));
-            int aBefore = (int)SendMessage(a.List, 0x101D, 0, 0);
+            int aBefore = (int)SendMessage(firstList, 0x101D, 0, 0);
             int bBefore = (int)SendMessage(b.List, 0x101D, 0, 0);
             PostMessage(b.Header, 0x201, 1, At(column.Right - 1));
             PostMessage(b.Header, 0x200, 1, At(column.Right + 90));
             await MultiWindowIdle();
             int during = (int)SendMessage(b.List, 0x101D, 0, 0);
             Check(second.ColumnDividerDragging && !first.ColumnDividerDragging
-                && during - bBefore is >= 90 and <= 92 && (int)SendMessage(a.List, 0x101D, 0, 0) == aBefore,
+                && during - bBefore is >= 90 and <= 92 && (int)SendMessage(firstList, 0x101D, 0, 0) == aBefore,
                 "native divider drag in browser B is tracked only by B while browser A remains open");
             PostMessage(b.Header, 0x200, 1, At(column.Right + 40));
             PostMessage(b.Header, 0x202, 0, At(column.Right + 40));
             await MultiWindowIdle();
             Check(!first.ColumnDividerDragging && !second.ColumnDividerDragging
                 && (int)SendMessage(b.List, 0x101D, 0, 0) == during - 50
-                && (int)SendMessage(a.List, 0x101D, 0, 0) == aBefore,
+                && (int)SendMessage(firstList, 0x101D, 0, 0) == aBefore,
                 "releasing B's native divider commits only B's width and leaves A's columns unchanged");
         });
     }

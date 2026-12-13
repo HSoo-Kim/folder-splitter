@@ -5,6 +5,7 @@ internal static class UpdateSummaryTests
 {
     internal static IEnumerable<(string Name, Action Run)> Cases =>
     [
+        ("preview label is visible and build metadata is hidden", VersionLabel),
         ("release body supplies authored summaries for each selected language", AuthoredSummaries),
         ("missing and malformed summary metadata never hides the release", InvalidSummaries),
         ("summary size and bullet count limits are enforced", Bounds),
@@ -12,6 +13,16 @@ internal static class UpdateSummaryTests
     ];
 
     private static string Comment(string json) => "<!-- foldersplitter-update-summary\n" + json + "\n-->";
+
+    private static void VersionLabel()
+    {
+        var version = new Version(0, 9, 0);
+        if (UpdateChecker.FormatVersion(version, "0.9.0-local.1+build-test") != "0.9.0-local.1"
+            || UpdateChecker.FormatVersion(version, "0.9.0+build-test") != "0.9.0"
+            || UpdateChecker.FormatVersion(version, "0.8.30-local.1") != "0.9.0"
+            || UpdateChecker.FormatVersion(version, null) != "0.9.0")
+            throw new InvalidOperationException("Unexpected version label");
+    }
 
     private static void AuthoredSummaries()
     {

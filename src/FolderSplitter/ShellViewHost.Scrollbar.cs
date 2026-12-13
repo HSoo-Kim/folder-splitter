@@ -25,8 +25,12 @@ public sealed partial class ShellViewHost
         if (message.Msg == 0x00A0) // WM_NCMOUSEMOVE: screen coordinates
         {
             int x = (short)(long)message.LParam, y = (short)((long)message.LParam >> 16);
-            horizontalHover = PointerInScrollbar(message.HWnd, -6, x, y);
-            verticalHover = PointerInScrollbar(message.HWnd, -5, x, y);
+            bool horizontal = PointerInScrollbar(message.HWnd, -6, x, y);
+            bool vertical = PointerInScrollbar(message.HWnd, -5, x, y);
+            if (horizontal == horizontalHover && vertical == verticalHover && !horizontalTracking && !verticalTracking)
+                return;
+            horizontalHover = horizontal;
+            verticalHover = vertical;
             var track = new ScrollbarNative.Track
             {
                 Size = Marshal.SizeOf<ScrollbarNative.Track>(),
@@ -34,7 +38,12 @@ public sealed partial class ShellViewHost
             };
             ScrollbarNative.TrackMouseEvent(ref track);
         }
-        else if (message.Msg is 0x0200 or 0x02A2 or 0x02A3) horizontalHover = verticalHover = false;
+        else if (message.Msg is 0x0200 or 0x02A2 or 0x02A3)
+        {
+            // Ordinary pointer motion over files doesn't change either visual.
+            if (!horizontalHover && !verticalHover && !horizontalTracking && !verticalTracking) return;
+            horizontalHover = verticalHover = false;
+        }
         UpdateScrollbars(message.HWnd, horizontalHover, verticalHover);
         // A list-only print does not include its sibling visual. Keep print output faithful
         // without using a second paint over the native window DC during normal interaction.
@@ -95,7 +104,8 @@ public sealed partial class ShellViewHost
                     && ScrollbarNative.GetScrollBarInfo(list, vertical ? -5 : -6, ref bar) && (bar.State & 0x18000) == 0;
                 if (!visible)
                 {
-                    if (visual is { Handle: not 0 }) DetailsNative.ShowWindow(visual.Handle, 0);
+                    if (visual is { Handle: not 0 } && DetailsNative.IsWindowVisible(visual.Handle))
+                        DetailsNative.ShowWindow(visual.Handle, 0);
                     continue;
                 }
                 if (visual is null)

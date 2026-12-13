@@ -7,7 +7,7 @@ public static class PathRanker
     {
         var top = new TopMatches(query, priorityRoots, limit);
         foreach (var hit in hits)
-            top.Add(hit.FullPath.AsSpan(), hit.IsDirectory);
+            top.Add(hit);
         return top.Results();
     }
 
@@ -25,7 +25,11 @@ public static class PathRanker
             _limit = Math.Max(0, limit);
         }
 
-        internal void Add(ReadOnlySpan<char> path, bool directory)
+        // Joining partition results already has immutable hits and their paths.
+        internal void Add(SearchHit hit) => Add(hit.FullPath, hit.IsDirectory, hit);
+        internal void Add(ReadOnlySpan<char> path, bool directory) => Add(path, directory, null);
+
+        private void Add(ReadOnlySpan<char> path, bool directory, SearchHit? existing)
         {
             if (_limit == 0)
                 return;
@@ -42,15 +46,12 @@ public static class PathRanker
                 }
             }
             var penalty = _query.AncestorPenalty(path);
-            if (_heap.Count == _limit)
-            {
-                var worst = _heap.Peek();
-                if (Compare(scope, penalty, directory, path, worst) >= 0)
-                    return;
-                _heap.Dequeue();
-            }
-            var item = new RankedHit(new SearchHit(path.ToString(), directory), scope, penalty);
-            _heap.Enqueue(item, item);
+            bool full = _heap.Count == _limit;
+            if (full && Compare(scope, penalty, directory, path, _heap.Peek()) >= 0)
+                return;
+            var item = new RankedHit(existing ?? new SearchHit(path.ToString(), directory), scope, penalty);
+            if (full) _heap.DequeueEnqueue(item, item);
+            else _heap.Enqueue(item, item);
         }
 
         internal IReadOnlyList<SearchHit> Results()

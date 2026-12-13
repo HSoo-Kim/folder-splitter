@@ -29,21 +29,20 @@ public sealed partial class ExplorerPane
             if (tab.Pinned) continue;
             tab.Button.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
             tab.Button.ImageAlign = ContentAlignment.MiddleLeft;
-            tab.Button.Visible = false;
             if (tab.Group is { } group && group != previous)
             {
                 int groupEnd = tabIndex + 1;
                 while (groupEnd < tabs.Count && ReferenceEquals(tabs[groupEnd].Group, group)) groupEnd++;
                 var chip = groupChips[group];
                 chip.RefreshLabel(text, tabs, tabIndex, groupEnd - tabIndex);
-                chip.Visible = false;
                 int width = chip.GetPreferredSize(Size.Empty).Width;
                 items.Add(chip);
                 natural.Add(width);
                 minimum.Add(chip.MinimumLabelWidth);
                 anyCollapsed |= group.Collapsed;
             }
-            if (tab.Group?.Collapsed != true)
+            if (tab.Group?.Collapsed == true) tab.Button.Visible = false;
+            else
             {
                 items.Add(tab.Button);
                 natural.Add(Math.Clamp(TextWidth(tab.Button.Title) + chrome, Scaled(110), Scaled(240)));
@@ -160,30 +159,7 @@ public sealed partial class ExplorerPane
             tab.Button.ToolTipText = (tab.Host?.LocationPath ?? text.T("New tab")) + Environment.NewLine
                 + text.T(tab == ActiveTab ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W");
         }
-        tabList.Visible = showList;
-        foreach (var old in tabList.DropDownItems.Cast<ToolStripItem>().ToArray()) old.Dispose();
-        previous = null;
-        foreach (var tab in tabs)
-        {
-            if (tab.Pinned) continue;
-            if (tab.Group is { } group && previous != group)
-            {
-                string label = GroupLabel(group);
-                tabList.DropDownItems.Add(new ToolStripMenuItem(label)
-                {
-                    Enabled = false, ForeColor = Theme.GroupColor(group.Color), AccessibleName = label
-                });
-            }
-            var member = tab;
-            var item = new ToolStripMenuItem((tab.Group is null ? "" : "    ") + tab.Button.Title)
-            {
-                Checked = tab == ActiveTab, ToolTipText = tab.Host?.LocationPath ?? "",
-                AccessibleName = tab.Button.AccessibleName
-            };
-            item.Click += (_, _) => SelectTab(tabs.IndexOf(member));
-            tabList.DropDownItems.Add(item);
-            previous = tab.Group;
-        }
+        UpdateTabList(showList);
 
         // Both chips and tabs can shrink, but neither falls below its own readable minimum.
         void FitWidths(int start, int stop)

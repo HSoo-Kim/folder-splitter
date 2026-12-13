@@ -77,18 +77,32 @@ internal static class IndexStore
             var denied = ReadStrings(reader);
             var count = ReadCount(reader);
             var directories = new IndexDirectory[count];
+            var utf8 = new byte[4096];
             for (var i = 0; i < count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var directory = reader.ReadString();
-                var entryCount = ReadCount(reader);
-                var packed = reader.ReadString();
+                var directory = ReadUtf8();
+                var entryCount = reader.ReadInt32();
+                var packed = ReadUtf8();
                 if (!IndexDirectory.IsWellFormed(packed, entryCount))
                     return null;
                 directories[i] = new IndexDirectory(directory, packed, entryCount);
             }
             return stream.Position == payloadLength ? new FileIndex(roots, directories, denied, built) : null;
+
+            // BinaryWriter prefixes each string with its UTF-8 byte count. Decode
+            // long folder listings once, reusing the buffer across directories.
+            string ReadUtf8()
+            {
+                int length = reader.Read7BitEncodedInt();
+                if (length < 0 || length > payloadLength - stream.Position)
+                    throw new InvalidDataException("Invalid snapshot string length.");
+                if (length > utf8.Length) utf8 = new byte[length];
+                stream.ReadExactly(utf8.AsSpan(0, length));
+                return Encoding.UTF8.GetString(utf8, 0, length);
+            }
         }
+        catch (InvalidDataException) { return null; }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
         catch (ArgumentException) { return null; }

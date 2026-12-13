@@ -38,7 +38,7 @@ internal static partial class Program
                     else if (kind == "image") { using var bitmap = new Bitmap(20, 20); bitmap.Save(path); }
                     else if (kind == "pdf") WritePdfFixture(path);
                     else File.WriteAllText(path, "Rename preview fixture.");
-                    pane.ActiveView!.RefreshFolder();
+                    await NativeAppearanceIdle(pane.ActiveView!.RefreshFolder);
                     await RenameWait(() => ListedPaths(pane.ActiveView!).Contains(path), "fixture enumeration");
                     try { await RenameOne(form, pane, path, start, clickCommit: start is "button" or "slow"); }
                     catch (Exception ex)
@@ -50,7 +50,7 @@ internal static partial class Program
                     }
                 }
                 await RenameLocationScenario(form, pane, fixture, root);
-                if (typeof(MainForm).Assembly.GetName().Version!.Build >= 21)
+                if (typeof(MainForm).Assembly.GetName().Version! >= new Version(0, 8, 21))
                     await RenameGroupedWindowScenario(form, fixture);
             }
             catch (Exception ex) { failure = ex; }
@@ -73,13 +73,24 @@ internal static partial class Program
         form.Activate();
         host.FocusView();
         nint list = NativeAppearanceList(host);
-        ShellNative.SetFocus(list);
-        await Task.Delay(600);
-        if (form.Preview.Visible)
+        await NativeAppearanceIdle(() => ShellNative.SetFocus(list));
+        // Refresh, selection notifications and the debounced preview finish separately.
+        // Do not send a rename command to the previous row on a busy desktop.
+        bool Selected()
         {
+            var selection = host.SelectionInfo();
+            return selection.Count == 1 && string.Equals(selection.Path, path, StringComparison.OrdinalIgnoreCase);
+        }
+        await RenameWait(Selected, "waiting for selection of " + Path.GetFileName(path));
+        if (form.Preview.Visible && File.Exists(path))
+        {
+            await RenameWait(() => string.Equals(form.Preview.CurrentPath, path, StringComparison.OrdinalIgnoreCase),
+                "waiting for preview of " + Path.GetFileName(path));
+            await form.Preview.ThumbnailLoading.WaitAsync(TimeSpan.FromSeconds(15));
             Console.WriteLine($"RENAME_PREVIEW extension={Path.GetExtension(path)} handler={PreviewHandlers.Find(Path.GetExtension(path))} handler_loaded={form.Preview.HasHandler} image={form.Preview.HasImage} path={form.Preview.CurrentPath}");
             if (form.Preview.Pdf is { } pdf) await pdf.Rendering.WaitAsync(TimeSpan.FromSeconds(15));
         }
+        if (!Selected()) throw new InvalidOperationException("Selection changed before " + start);
         if (start == "f2") await RenameKey(list, Keys.F2);
         else if (start == "button")
         {
@@ -94,6 +105,7 @@ internal static partial class Program
             await OitMouse(list, point, 0x201, 0x202, Keys.None);
             await Task.Delay(1000);
         }
+        await RenameWait(() => SendMessage(list, 0x1018, 0, 0) != 0, start + " opens the native label editor");
         nint edit = SendMessage(list, 0x1018, 0, 0);
         Check(edit != 0, $"{start} opens native label edit for {Path.GetFileName(path)}");
         if (edit == 0) return;
@@ -101,7 +113,8 @@ internal static partial class Program
         Check(editBounds.Right > 0 && editBounds.Bottom > 0 && SendMessage(edit, 0x0031, 0, 0) != 0,
             "native label editor has a usable size and text font at the current DPI");
         string name = "renamed-" + Path.GetFileName(path);
-        RenameSetText(edit, name);
+        if (!RenameSetText(edit, name) || RenameText(edit) != name)
+            throw new InvalidOperationException("Native label editor did not accept " + name);
         if (clickCommit)
         {
             NativeAppearanceGetClientRect(list, out var client);
@@ -122,14 +135,15 @@ internal static partial class Program
         File.WriteAllText(path, "Keyboard rename fixture.");
         pane.ActiveView!.RefreshFolder();
         await RenameWait(() => ListedPaths(pane.ActiveView!).Contains(path), "keyboard enumeration");
-        pane.AddTab(fixture, select: false);
+        await NativeAppearanceIdle(() => pane.AddTab(fixture, select: false));
         var host = pane.ActiveView!;
-        host.SelectPaths([path]);
+        Check(host.SelectPaths([path]) == 1, "keyboard rename selects the enumerated file");
         form.Activate();
         host.FocusView();
         nint list = NativeAppearanceList(host);
         ShellNative.SetFocus(list);
         await RenameKey(list, Keys.F2);
+        await RenameWait(() => SendMessage(list, 0x1018, 0, 0) != 0, "F2 opens the keyboard fixture's label editor");
         nint edit = SendMessage(list, 0x1018, 0, 0);
         Check(edit != 0, "keyboard regression uses the real Shell label editor");
         RenameSetText(edit, "abcd");

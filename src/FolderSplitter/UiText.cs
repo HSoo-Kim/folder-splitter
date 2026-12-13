@@ -470,6 +470,7 @@ public sealed class UiText
 
             탐색
             Ctrl+L / Alt+D   주소창
+            PgUp / PgDn   주소창 검색 결과를 한 화면씩 이동
             Ctrl+F   폴더 내에서 찾기
             Alt+Left / Right / Up   뒤로, 앞으로, 상위 폴더
             마우스 뒤로 / 앞으로 버튼   포인터가 있는 영역에서 뒤로, 앞으로
@@ -528,6 +529,7 @@ public sealed class UiText
 
             导航
             Ctrl+L / Alt+D   地址栏
+            PgUp / PgDn   在地址栏搜索结果中向上或向下翻页
             Ctrl+F   筛选此文件夹
             Alt+Left / Right / Up   后退、前进、上级文件夹
             鼠标后退 / 前进键   在指针所在区域后退、前进
@@ -586,6 +588,7 @@ public sealed class UiText
 
             ナビゲーション
             Ctrl+L / Alt+D   アドレス バー
+            PgUp / PgDn   アドレス バーの検索結果を 1 ページずつ移動
             Ctrl+F   このフォルダーを絞り込む
             Alt+Left / Right / Up   戻る、進む、上のフォルダー
             マウスの戻る / 進むボタン   ポインターがあるペインで戻る、進む
@@ -646,6 +649,7 @@ public sealed class UiText
 
         NAVIGATION
         Ctrl+L / Alt+D   Address bar
+        PgUp / PgDn   Move a page at a time in address bar results
         Ctrl+F   Filter this folder
         Alt+Left / Right / Up   Back, forward, parent
         Mouse back / forward buttons   Back, forward in the pane under the pointer

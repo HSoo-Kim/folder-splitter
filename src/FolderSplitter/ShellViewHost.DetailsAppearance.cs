@@ -36,24 +36,17 @@ public sealed partial class ShellViewHost
         ApplyDetailsAppearance();
     }
 
-    private void ApplyDetailsAppearance()
+    private void ApplyDetailsAppearance(bool resizing = false)
     {
         if (applyingDetailsAppearance || !IsHandleCreated || Disposing || IsDisposed || view is null) return;
         applyingDetailsAppearance = true;
         try
         {
-            nint list = 0;
-            EnumChildWindows(Handle, (window, _) =>
-            {
-                var name = new System.Text.StringBuilder(32);
-                GetClassName(window, name, name.Capacity);
-                if (name.ToString() != "SysListView32") return true;
-                list = window;
-                return false;
-            }, 0);
+            nint list = ListWindow();
             if (list == 0) return;
             if (detailsList?.Handle != list)
             {
+                resizing = false;
                 ReleaseDetailsAppearance();
                 detailsList = WatchDetailsWindow(list, DetailsWindowKind.List);
                 // Native child creation is reported to its immediate parent, not the managed host.
@@ -65,6 +58,7 @@ public sealed partial class ShellViewHost
             nint header = SendMessage(list, 0x101F, 0, 0); // LVM_GETHEADER
             if (header != 0 && detailsHeader?.Handle != header)
             {
+                resizing = false;
                 if (detailsHeader is { } oldHeader)
                 {
                     oldHeader.ReleaseHandle();
@@ -77,6 +71,15 @@ public sealed partial class ShellViewHost
             if (SendMessage(list, 0x1018, 0, 0) != 0) // LVM_GETEDITCONTROL
             {
                 detailsAppearanceAfterEdit = true;
+                return;
+            }
+            if (resizing)
+            {
+                // Setting the list style also refreshes horizontal overflow for short lists.
+                // Preserve the current gridlines while avoiding a font and theme reset.
+                nint styles = SendMessage(list, 0x1037, 0, 0); // LVM_GETEXTENDEDLISTVIEWSTYLE
+                SendMessage(list, 0x1036, 1, styles & 1); // LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES
+                UpdateScrollbars(list);
                 return;
             }
             ApplyRowSpacing(list, header);
@@ -132,7 +135,7 @@ public sealed partial class ShellViewHost
     private void ApplyRowSpacing(nint list, nint header)
     {
         bool details = SendMessage(list, 0x108F, 0, 0) == 1; // LVM_GETVIEW: LV_VIEW_DETAILS
-        var (face, points) = Theme.ListFont ?? (SystemFonts.IconTitleFont!.Name, SystemFonts.IconTitleFont.SizeInPoints);
+        var (face, points) = Theme.ListFont ?? Theme.SystemListFont();
         textFont = ListFonts.Get(face, -(int)Math.Round(points * DeviceDpi / 72d));
         if (!comfortableRows || !details)
         {
@@ -306,14 +309,14 @@ public sealed partial class ShellViewHost
                 return;
             }
             if (code != -12) return; // NM_CUSTOMDRAW
-            int stage = Marshal.ReadInt32(message.LParam, 3 * IntPtr.Size);
-            nint dc = Marshal.ReadIntPtr(message.LParam, 4 * IntPtr.Size);
-            var groupDraw = Marshal.PtrToStructure<DetailsNative.ListCustomDraw>(message.LParam);
-            if (groupDraw.ItemType == 1)
+            var draw = Marshal.PtrToStructure<DetailsNative.ListCustomDraw>(message.LParam);
+            uint stage = draw.Draw.Stage;
+            nint dc = draw.Draw.Dc;
+            if (draw.ItemType == 1)
             {
                 // Groups use PRE/POSTPAINT, not ITEMPREPAINT. Their themed header ignores clrText.
                 if (stage == 1) message.Result |= 0x30; // preserve item drawing, request group postpaint
-                else if (stage == 2) owner.DrawGroupHeader(list, groupDraw.Draw);
+                else if (stage == 2) owner.DrawGroupHeader(list, draw.Draw);
                 return;
             }
             if (SendMessage(list, 0x108F, 0, 0) != 1) return;
@@ -354,7 +357,6 @@ public sealed partial class ShellViewHost
             else if (stage is 0x10001 or 0x30001) // CDDS_ITEMPREPAINT, with CDDS_SUBITEM
             {
                 if (owner.rowFont != 0) DetailsNative.SelectObject(dc, owner.textFont);
-                var draw = Marshal.PtrToStructure<DetailsNative.ListCustomDraw>(message.LParam);
                 if (draw.ItemType == 0)
                 {
                     bool selected = (SendMessage(list, 0x102C, (nint)draw.Draw.Item, 2) & 2) != 0; // LVIS_SELECTED
@@ -381,11 +383,10 @@ public sealed partial class ShellViewHost
             }
             else if (stage == 0x10002 && DetailsNative.GetFocus() == list && (SendMessage(list, 0x0129, 0, 0) & 1) == 0)
             {
-                var draw = Marshal.PtrToStructure<DetailsNative.CustomDraw>(message.LParam);
-                if ((SendMessage(list, 0x102C, (nint)draw.Item, 1) & 1) == 0) return;
+                if ((SendMessage(list, 0x102C, (nint)draw.Draw.Item, 1) & 1) == 0) return;
                 DetailsNative.GetClientRect(list, out var bounds);
-                bounds.Top = draw.Bounds.Top;
-                bounds.Bottom = draw.Bounds.Bottom;
+                bounds.Top = draw.Draw.Bounds.Top;
+                bounds.Bottom = draw.Draw.Bounds.Bottom;
                 int saved = DetailsNative.SaveDC(dc);
                 DetailsNative.SetTextColor(dc, ColorTranslator.ToWin32(Theme.Text));
                 DetailsNative.DrawFocusRect(dc, ref bounds);

@@ -1,3 +1,4 @@
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
@@ -47,14 +48,16 @@ internal static class PreviewHandlers
         if (handler is IInitializeWithStream withStream)
         {
             Marshal.ThrowExceptionForHR(SHCreateStreamOnFileEx(path, 0x40, 0, false, null, out var stream)); // STGM_READ|STGM_SHARE_DENY_NONE
-            withStream.Initialize(stream, 0);
+            try { withStream.Initialize(stream, 0); }
+            finally { Marshal.ReleaseComObject(stream); }
             return;
         }
         if (handler is IInitializeWithItem withItem)
         {
             Guid shellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(path, 0, ref shellItem, out object item));
-            withItem.Initialize(item, 0);
+            try { withItem.Initialize(item, 0); }
+            finally { Marshal.ReleaseComObject(item); }
             return;
         }
         if (handler is IInitializeWithFile withFile)
@@ -108,34 +111,57 @@ internal static class ShellThumbnail
 
     // Image.FromHbitmap drops the alpha channel. Reread the pixels as ARGB, unless every alpha byte is
     // zero (opaque photos often come back that way), in which case the opaque copy is already right.
-    private static Bitmap ToBitmap(nint handle)
+    internal static Bitmap ToBitmap(nint handle)
     {
         var opaque = Image.FromHbitmap(handle);
         if (Image.GetPixelFormatSize(opaque.PixelFormat) != 32) return opaque;
         var area = new Rectangle(0, 0, opaque.Width, opaque.Height);
-        // Bottom-up bitmaps report a negative stride, so copy row by row from Scan0.
-        int rowBytes = area.Width * 4;
-        var bytes = new byte[rowBytes * area.Height];
-        var data = opaque.LockBits(area, System.Drawing.Imaging.ImageLockMode.ReadOnly, opaque.PixelFormat);
+        Bitmap? alpha = null;
         try
         {
-            for (int y = 0; y < area.Height; y++)
-                Marshal.Copy(data.Scan0 + (nint)y * data.Stride, bytes, y * rowBytes, rowBytes);
+            // Keep just one scanline on the managed heap, including for large photos.
+            var row = new byte[checked(area.Width * 4)];
+            var data = opaque.LockBits(area, ImageLockMode.ReadOnly, opaque.PixelFormat);
+            try
+            {
+                if (HasAlpha(data, row))
+                {
+                    alpha = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb);
+                    var target = alpha.LockBits(area, ImageLockMode.WriteOnly, alpha.PixelFormat);
+                    try
+                    {
+                        // Source and destination strides may have opposite signs.
+                        for (int y = 0; y < area.Height; y++)
+                        {
+                            Marshal.Copy(data.Scan0 + (nint)y * data.Stride, row, 0, row.Length);
+                            Marshal.Copy(row, 0, target.Scan0 + (nint)y * target.Stride, row.Length);
+                        }
+                    }
+                    finally { alpha.UnlockBits(target); }
+                }
+            }
+            finally { opaque.UnlockBits(data); }
         }
-        finally { opaque.UnlockBits(data); }
-        bool hasAlpha = false;
-        for (int i = 3; i < bytes.Length && !hasAlpha; i += 4) hasAlpha = bytes[i] != 0;
-        if (!hasAlpha) return opaque;
+        catch
+        {
+            alpha?.Dispose();
+            opaque.Dispose();
+            throw;
+        }
+        if (alpha is null) return opaque;
         opaque.Dispose();
-        var result = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        var target = result.LockBits(area, System.Drawing.Imaging.ImageLockMode.WriteOnly, result.PixelFormat);
-        try
+        return alpha;
+    }
+
+    private static bool HasAlpha(BitmapData data, byte[] row)
+    {
+        for (int y = 0; y < data.Height; y++)
         {
-            for (int y = 0; y < area.Height; y++)
-                Marshal.Copy(bytes, y * rowBytes, target.Scan0 + (nint)y * target.Stride, rowBytes);
+            Marshal.Copy(data.Scan0 + (nint)y * data.Stride, row, 0, row.Length);
+            for (int i = 3; i < row.Length; i += 4)
+                if (row[i] != 0) return true;
         }
-        finally { result.UnlockBits(target); }
-        return result;
+        return false;
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]

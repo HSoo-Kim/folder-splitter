@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Reflection;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -18,7 +19,22 @@ internal static class UpdateChecker
     private const string LatestReleaseApi = "https://api.github.com/repos/HSoo-Kim/folder-splitter/releases/latest";
     internal const string PackageName = "folder-splitter-win-x64.zip";
 
-    public static Version Current => Normalize(typeof(UpdateChecker).Assembly.GetName().Version ?? new Version(0, 0, 0));
+    public static Version Current { get; } = Normalize(typeof(UpdateChecker).Assembly.GetName().Version ?? new Version(0, 0, 0));
+    internal static string DisplayVersion { get; } = FormatVersion(Current,
+        typeof(UpdateChecker).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+    // Show prerelease labels in the footer, without the source revision appended by the SDK.
+    internal static string FormatVersion(Version current, string? information)
+    {
+        string number = current.ToString(3);
+        string? label = information?.Split('+', 2)[0];
+        return label is not null && label.StartsWith(number + "-", StringComparison.Ordinal) ? label : number;
+    }
+
+    // The latest-release feed only supplies stable versions. A matching stable
+    // release supersedes its local preview, but never prompts on a stable build.
+    internal static bool IsNewer(Version release) =>
+        release > Current || release == Current && DisplayVersion.Contains('-');
 
     public static Version Normalize(Version version) => new(version.Major, version.Minor, Math.Max(version.Build, 0));
 

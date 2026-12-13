@@ -7,7 +7,12 @@ internal static partial class Program
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "NativeTheme")).FullName;
         for (int i = 0; i < 8; i++)
-            File.WriteAllText(Path.Combine(folder, $"sample-{i:D2}.txt"), "native theme");
+        {
+            string file = Path.Combine(folder, $"sample-{i:D2}.txt");
+            File.WriteAllText(file, "native theme");
+            // Distinct dates in a different order from the names, even on fast storage.
+            File.SetLastWriteTimeUtc(file, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays((3 * i + 2) % 8));
+        }
         Theme.Set("dark");
         var previousFont = Theme.ListFont;
         Theme.ListFont = (SystemFonts.IconTitleFont!.Name, SystemFonts.IconTitleFont.SizeInPoints);
@@ -37,6 +42,29 @@ internal static partial class Program
                 host.ApplyThemeColors();
                 await NativeAppearanceDispatch(host);
                 await NativeAppearanceRedrawn(redraw, list);
+                // A new test folder can inherit a previous sort column and column widths.
+                // Start with Name highlighted and keep both pixel probes inside visible columns.
+                var byName = new PropertyKey { FormatId = new("B725F130-47EF-101A-A5F1-02608C9EEBAC"), PropertyId = 10 };
+                await NativeAppearanceIdle(() => host.SortBy(byName, descending: false));
+                await NativeAppearanceIdle(() =>
+                {
+                    SendMessage(list, 0x101E, 0, 300); // LVM_SETCOLUMNWIDTH, Name
+                    SendMessage(list, 0x101E, 1, 200); // Date modified
+                });
+                await NativeAppearanceRedrawn(redraw, list);
+                nint header = SendMessage(list, 0x101F, 0, 0);
+                var nameColumn = new HeaderRect();
+                var dateColumn = new HeaderRect();
+                Check(host.FirstSortColumn is { Property.PropertyId: 10, Direction: 1 }
+                    && HeaderItemRect(header, 0x1207, 0, ref nameColumn) != 0
+                    && HeaderItemRect(header, 0x1207, 1, ref dateColumn) != 0
+                    && NativeAppearanceGetClientRect(list, out var client)
+                    && nameColumn.Left >= 0 && nameColumn.Right - nameColumn.Left == 300
+                    && dateColumn.Left == nameColumn.Right && dateColumn.Right <= client.Right
+                    && dateColumn.Right - dateColumn.Left == 200,
+                    "theme fixture starts sorted by name with visible Name and Date columns");
+                int nameSample = nameColumn.Right - 20;
+                int dateSample = dateColumn.Right - 20;
                 string[] themes = ["dark", "everforest-dark", "light", "beige", "green", "sky", "pastel", "dim",
                     "solarized", "everforest", "gruvbox", "rosepine", "latte", "nord", "mocha"];
                 foreach (string theme in themes)
@@ -58,19 +86,19 @@ internal static partial class Program
                         var row = new NativeRect();
                         NativeAppearanceRectMessage(list, 0x100E, 0, ref row);
                         Color column = highlight ? Theme.SortColumn : Theme.ListBack;
-                        Check(NativeThemeDifference(normal.GetPixel(200, row.Bottom - 4), column) < 12
-                            && NativeThemeDifference(normal.GetPixel(200, normal.Height - 20), column) < 12,
+                        Check(NativeThemeDifference(normal.GetPixel(nameSample, row.Bottom - 4), column) < 12
+                            && NativeThemeDifference(normal.GetPixel(nameSample, normal.Height - 20), column) < 12,
                             name + " sorted-column preference controls row and empty-area pixels");
                         string[] paths = [Path.Combine(folder, "sample-00.txt"), Path.Combine(folder, "sample-02.txt")];
                         Check(host.SelectPaths(paths) == 2, name + " selects two real Shell items");
                         NativeThemeSetFocus(list);
                         await NativeAppearanceDispatch(host);
                         using var selected = NativeThemeCapture(list, name + "-selected");
-                        NativeThemeSelectionPixels(list, selected, name);
+                        NativeThemeSelectionPixels(list, selected, name, dateSample);
                         NativeThemeSetFocus(form.Handle);
                         await NativeAppearanceDispatch(host);
                         using var inactive = NativeThemeCapture(list, name + "-inactive");
-                        NativeThemeSelectionPixels(list, inactive, name + " inactive");
+                        NativeThemeSelectionPixels(list, inactive, name + " inactive", dateSample);
                         Check(SelectedPaths(host).Order().SequenceEqual(paths.Order()), name + " painting preserves Shell selection");
                     }
                 }
@@ -79,10 +107,7 @@ internal static partial class Program
                 host.ApplyThemeColors();
                 host.SetDetailsAppearance(false, true, true);
                 CheckNativeCachedRows(host, list);
-                nint header = SendMessage(list, 0x101F, 0, 0);
-                var dateColumn = new HeaderRect();
                 HeaderItemRect(header, 0x1207, 1, ref dateColumn);
-                var nameColumn = new HeaderRect();
                 HeaderItemRect(header, 0x1207, 0, ref nameColumn);
                 int dateX = (dateColumn.Left + dateColumn.Right) / 2;
                 int nameX = (nameColumn.Left + nameColumn.Right) / 2;
@@ -97,10 +122,13 @@ internal static partial class Program
                 Check(NativeThemeDifference(sorted.GetPixel(dateX, sorted.Height - 20), Theme.SortColumn) < 12
                     && NativeThemeDifference(sorted.GetPixel(nameX, sorted.Height - 20), Theme.ListBack) < 12,
                     "highlight follows the new sort column without leaving the old stripe");
-                host.SelectPaths([Path.Combine(folder, "sample-00.txt"), Path.Combine(folder, "sample-02.txt")]);
+                string[] datePaths = [Path.Combine(folder, "sample-00.txt"), Path.Combine(folder, "sample-02.txt")];
+                Check(host.SelectPaths(datePaths) == 2, "date sort selects both files by path");
                 NativeThemeSetFocus(list);
+                await NativeAppearanceDispatch(host);
                 using var dateSelected = NativeThemeCapture(list, "dark-date-selected");
                 NativeThemeSelectionPixels(list, dateSelected, "date sort", nameX);
+                Check(SelectedPaths(host).Order().SequenceEqual(datePaths.Order()), "date sort preserves the selected files");
                 Check(HasNativeDropTarget(host), "theme rendering preserves the native Shell drop target");
             }
             catch (Exception ex) { failure = ex; }
@@ -132,7 +160,11 @@ internal static partial class Program
 
     private static void NativeThemeSelectionPixels(nint list, Bitmap image, string context, int normalX = 430)
     {
-        foreach (int index in new[] { 0, 2 })
+        // After sorting by date, sample-00 and sample-02 can be anywhere in the view.
+        var selected = Enumerable.Range(0, (int)SendMessage(list, 0x1004, 0, 0))
+            .Where(index => (SendMessage(list, 0x102C, index, 2) & 2) != 0).ToArray(); // LVIS_SELECTED
+        Check(selected.Length == 2, context + " has two selected native rows");
+        foreach (int index in selected)
         {
             var row = new NativeRect();
             NativeAppearanceRectMessage(list, 0x100E, index, ref row);
@@ -156,7 +188,8 @@ internal static partial class Program
             Check(edgesMatch, context + " every column boundary keeps the selection fill");
         }
         var untouched = new NativeRect();
-        NativeAppearanceRectMessage(list, 0x100E, 1, ref untouched);
+        int normal = Enumerable.Range(0, 3).First(index => !selected.Contains(index));
+        NativeAppearanceRectMessage(list, 0x100E, normal, ref untouched);
         Check(NativeThemeDifference(image.GetPixel(normalX, untouched.Bottom - 4), Theme.ListBack) < 12,
             context + " unselected rows keep their normal background");
     }

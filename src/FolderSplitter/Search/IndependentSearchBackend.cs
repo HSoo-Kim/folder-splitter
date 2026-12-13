@@ -177,12 +177,12 @@ public sealed class IndependentSearchBackend : IPathSearchBackend
                 index = builder.Reconcile(pending, token);
             }
             _ready = true;
-            Publish(index);
-            TrySave(index, token);
+            bool dirty = !_snapshotLoaded;
+            long lastAttempt = Stopwatch.GetTimestamp();
+            PublishAndSave(index, startup: true);
             Notify(RescanCompleted);
             _initial.TrySetResult();
             ReleaseBuildGarbage();
-            var lastSaved = Stopwatch.GetTimestamp();
             Task<bool>? next = null;
             var retry = Task.Delay(_deniedRetryInterval, token);
             while (true)
@@ -196,12 +196,7 @@ public sealed class IndependentSearchBackend : IPathSearchBackend
                     {
                         // A newly armed watcher may have missed changes before it started.
                         index = builder.Reconcile(index.DeniedPaths.Concat(resumedRoots), token);
-                        Publish(index);
-                        if (Stopwatch.GetElapsedTime(lastSaved) >= TimeSpan.FromSeconds(30))
-                        {
-                            TrySave(index, token);
-                            lastSaved = Stopwatch.GetTimestamp();
-                        }
+                        PublishAndSave(index);
                     }
                     retry = Task.Delay(_deniedRetryInterval, token);
                     continue;
@@ -241,18 +236,24 @@ public sealed class IndependentSearchBackend : IPathSearchBackend
                 {
                     index = builder.Reconcile(pending, token);
                 }
-                Publish(index);
+                PublishAndSave(index);
                 if (invalidations > 0)
                 {
                     Notify(RescanCompleted);
                     ReleaseBuildGarbage();
                 }
-                // Startup always reconciles the snapshot. Bound write amplification on busy volumes.
-                if (Stopwatch.GetElapsedTime(lastSaved) >= TimeSpan.FromSeconds(30))
-                {
-                    TrySave(index, token);
-                    lastSaved = Stopwatch.GetTimestamp();
-                }
+            }
+
+            void PublishAndSave(FileIndex current, bool startup = false)
+            {
+                // Retries for inaccessible folders often change nothing. Keep a
+                // pending change across quiet batches and failed writes.
+                dirty = dirty || !current.SharesContentsWith(Volatile.Read(ref _index));
+                Publish(current);
+                if (!startup && Stopwatch.GetElapsedTime(lastAttempt) < TimeSpan.FromSeconds(30)) return;
+                if (!dirty && File.Exists(_storePath)) return;
+                dirty = !TrySave(current, token);
+                lastAttempt = Stopwatch.GetTimestamp();
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -273,17 +274,19 @@ public sealed class IndependentSearchBackend : IPathSearchBackend
         }
     }
 
-    private void TrySave(FileIndex index, CancellationToken token)
+    private bool TrySave(FileIndex index, CancellationToken token)
     {
         try
         {
             IndexStore.Save(_storePath, _roots, index, token);
             Volatile.Write(ref _lastError, null);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // A cache write failure must not stop an otherwise usable live index.
             Volatile.Write(ref _lastError, error.Message);
+            return false;
         }
     }
 

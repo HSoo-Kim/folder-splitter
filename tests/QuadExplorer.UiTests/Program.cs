@@ -1,5 +1,6 @@
 using QuadExplorer;
 using QuadExplorer.Search;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 internal static partial class Program
@@ -61,12 +62,26 @@ internal static partial class Program
                 return RunPublishedSinglePaneSmoke(singleExecutable, singleOutput);
             if (args is ["--published-folder-handoff", var handoffExecutable, var handoffOutput])
                 return RunPublishedFolderHandoffSmoke(handoffExecutable, handoffOutput);
+            if (args is ["--shell-resources"] or ["--resize-metric"])
+            {
+                if (args[0] == "--shell-resources") RunShellResourceScenario(folders);
+                else RunResizeMetric(root);
+                Console.WriteLine($"RESOURCE_RESULT checks={checks} failures={failures}");
+                return failures == 0 ? 0 : 1;
+            }
             if (args is ["--rename"])
             {
                 RunRenameScenario(root);
                 Console.WriteLine($"RENAME_RESULT checks={checks} failures={failures}");
                 Directory.Delete(root, recursive: true);
                 return QuitWithoutDriverTeardown(failures == 0 ? 0 : 1);
+            }
+            if (args is ["--preview"])
+            {
+                RunPreviewScenario(root);
+                RunPdfScenario(root);
+                Console.WriteLine($"PREVIEW_RESULT checks={checks} failures={failures}");
+                return failures == 0 ? 0 : 1;
             }
             if (args is ["--group-join-feedback"])
             {
@@ -1195,6 +1210,7 @@ internal static partial class Program
                 bool room = work.Right - form.Right >= firstWindow.Width || form.Left - work.Left >= firstWindow.Width;
                 Check(!room || !firstWindow.IntersectsWith(mainPreview), "a new preview window opens beside the main window, not over its preview");
                 form.OpenPreviewWindow(photo);
+                await form.PreviewWindows[1].ThumbnailLoading.WaitAsync(TimeSpan.FromSeconds(15));
                 Check(form.PreviewWindows.Count == 2 && string.Equals(form.PreviewWindows[0].CurrentPath, textFile, StringComparison.OrdinalIgnoreCase)
                     && form.PreviewWindows[1].HasImage, "files open in their own preview windows");
                 Check(form.PreviewWindows[0].FindForm() is { Visible: true } && string.Equals(form.Preview.CurrentPath, photo, StringComparison.OrdinalIgnoreCase),
@@ -1203,6 +1219,8 @@ internal static partial class Program
                 Check(form.PreviewWindows.Count == 1, "closing a preview window removes only that window");
                 form.SetPreviewVisible(false);
                 Check(!form.Preview.Visible && !form.Preview.HasHandler, "hiding the preview pane unloads the preview");
+                CheckThumbnailPixels();
+                await CheckThumbnailQueue(form, folder);
             }
             catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
             finally { form.ExitApplication(); }
@@ -1210,6 +1228,77 @@ internal static partial class Program
         Application.Run(form);
         var saved = SessionStore.Load(session);
         Check(!saved.ShowPreview && saved.PreviewWidth == 420, "preview visibility and width persist");
+    }
+
+    private static void CheckThumbnailPixels()
+    {
+        using var source = new Bitmap(1600, 1600, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        source.SetPixel(0, 1598, Color.FromArgb(128, 255, 0, 0));
+        source.SetPixel(1599, 1599, Color.Blue);
+        nint bitmap = source.GetHbitmap(Color.Transparent);
+        try
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            using var image = ShellThumbnail.ToBitmap(bitmap);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(image.Size == source.Size && image.GetPixel(0, 0).A == 0 && image.GetPixel(0, 1598).A == 128 &&
+                image.GetPixel(1599, 1599).ToArgb() == Color.Blue.ToArgb(),
+                "thumbnail preserves transparency, partial alpha and orientation through the last row");
+            Check(bytes < 256 * 1024, $"1600px thumbnail avoids a managed full-frame allocation ({bytes} bytes)");
+        }
+        finally { SelectionFillDeleteObject(bitmap); }
+
+        using var noAlpha = new Bitmap(17, 9, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        bitmap = noAlpha.GetHbitmap(Color.Transparent);
+        try
+        {
+            using var photo = ShellThumbnail.ToBitmap(bitmap);
+            Check(photo.GetPixel(16, 8).A == 255, "all-zero Shell alpha bytes keep the opaque photo fallback");
+        }
+        finally { SelectionFillDeleteObject(bitmap); }
+    }
+
+    private static async Task CheckThumbnailQueue(Form form, string folder)
+    {
+        int uiThread = Environment.CurrentManagedThreadId;
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = new List<string>();
+        string first = Path.Combine(folder, "first.fsxyz"), last = Path.Combine(folder, "last.fsxyz");
+        using var pane = new PreviewPane(new UiText("en"), (path, _) =>
+        {
+            if (Environment.CurrentManagedThreadId == uiThread) throw new Exception("Thumbnail read on UI thread");
+            reads.Add(path);
+            if (reads.Count == 1)
+            {
+                entered.SetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("UI could not release the thumbnail worker");
+            }
+            return new Bitmap(4, 4);
+        });
+        form.Controls.Add(pane);
+        var published = new List<string?>();
+        pane.PreviewChanged += (_, _) => published.Add(pane.CurrentPath);
+        try
+        {
+            pane.ShowFile(first);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            pane.ShowFile(Path.Combine(folder, "skipped.fsxyz"));
+            pane.ShowFile(last);
+            pane.ShowFile(last);
+            await NativeAppearanceDispatch(form);
+            Check(!pane.HasImage && pane.MessageText == "Loading preview..." && !pane.ThumbnailLoading.IsCompleted,
+                "a slow thumbnail leaves the UI responsive and displays loading feedback");
+        }
+        finally { release.Set(); }
+        await pane.ThumbnailLoading.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(reads.SequenceEqual([first, last]) && published.SequenceEqual([last]) && pane.HasImage,
+            "rapid selection skips intermediate and duplicate loads and publishes only the latest thumbnail");
+        pane.ShowFile(first);
+        pane.ShowMessage("Select a file to preview it.");
+        await pane.ThumbnailLoading.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(pane.CurrentPath is null && !pane.HasImage && pane.MessageText == "Select a file to preview it.",
+            "a cleared selection stays clear after pending thumbnail work");
     }
 
     private static void RunUpdateScenario(string root)
@@ -1221,7 +1310,17 @@ internal static partial class Program
             Layout = 1, Language = "en", ExplorerFavoritesImported = true, Panes = [new PaneState { Tabs = [folder] }]
         });
         var current = typeof(MainForm).Assembly.GetName().Version!;
-        var latest = new ReleaseInfo(new Version(current.Major, current.Minor, current.Build), "v-current", "https://github.com/HSoo-Kim/folder-splitter/releases");
+        string number = current.ToString(3);
+        string label = typeof(MainForm).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion.Split('+')[0] ?? number;
+        bool preview = label.StartsWith(number + "-", StringComparison.Ordinal);
+        string expected = "v" + (preview ? label : number);
+        var stable = new Version(current.Major, current.Minor, current.Build);
+        var older = new Version(0, 0, 0);
+        Check(UpdateChecker.IsNewer(stable) == preview && !UpdateChecker.IsNewer(older),
+            "only a preview is offered its matching stable release and older versions are ignored");
+        var initial = preview ? older : stable;
+        var latest = new ReleaseInfo(initial, "v" + initial, "https://github.com/HSoo-Kim/folder-splitter/releases");
         int requests = 0;
         using var form = new MainForm(session, [], latestRelease: _ => { requests++; return Task.FromResult<ReleaseInfo?>(latest); });
         Rectangle workArea = Screen.PrimaryScreen!.WorkingArea;
@@ -1233,12 +1332,12 @@ internal static partial class Program
             try
             {
                 await form.CheckForUpdateAsync();
-                Check(!form.UpdateLinkShown && form.VersionText == "v" + current.ToString(3), "no update notice when the latest release is this version");
+                Check(!form.UpdateLinkShown && form.VersionText == expected, "version footer shows the running build without an unnecessary update notice");
                 Check(!form.OwnedForms.OfType<UpdateNotice>().Any(window => window.Visible),
                     "the current version does not show a separate update notification");
                 latest = new ReleaseInfo(new Version(99, 0, 0), "v99.0.0", "https://github.com/HSoo-Kim/folder-splitter/releases/tag/v99.0.0");
                 await form.CheckForUpdateAsync();
-                Check(form.UpdateLinkShown && form.VersionText.StartsWith("v" + current.ToString(3) + " ", StringComparison.Ordinal)
+                Check(form.UpdateLinkShown && form.VersionText.StartsWith(expected + " ", StringComparison.Ordinal)
                     && form.VersionText.Contains("New version v99.0.0 available", StringComparison.Ordinal),
                     "a newer release shows a download link next to the version");
                 var notice = form.OwnedForms.OfType<UpdateNotice>().SingleOrDefault();
@@ -1727,7 +1826,7 @@ internal static partial class Program
                 Check(!Descendants(form).OfType<ListBox>().Any(l => l.Visible), "quick access fully collapses");
                 var version = Descendants(form).OfType<Label>().Single(l => l.AccessibleName == "Application version");
                 var versionBounds = form.RectangleToClient(version.RectangleToScreen(version.ClientRectangle));
-                Check(version.Visible && version.Text == "v" + typeof(MainForm).Assembly.GetName().Version!.ToString(3)
+                Check(version.Visible && version.Text == "v" + UpdateChecker.DisplayVersion
                     && versionBounds.Bottom == form.ClientRectangle.Bottom && versionBounds.Left == 0 && version.Height >= version.PreferredHeight,
                     "lower-left version matches running assembly and remains visible with sidebar hidden");
                 form.SetSidebarVisible(true);

@@ -61,7 +61,14 @@ internal sealed class IndexScope
         if (_profilesRoot is null || path.Length <= _profilesRoot.Length + 1
             || !path.StartsWith(_profilesRoot, StringComparison.OrdinalIgnoreCase) || path[_profilesRoot.Length] != '\\')
             return 0;
-        var segments = path[(_profilesRoot.Length + 1)..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length >= 2 && segments[1].Equals("AppData", StringComparison.OrdinalIgnoreCase) ? segments.Length : 0;
+        var rest = path.AsSpan(_profilesRoot.Length + 1);
+        int depth = 0;
+        foreach (var range in rest.Split('\\'))
+        {
+            var segment = rest[range];
+            if (segment.IsEmpty) continue;
+            if (++depth == 2 && !segment.Equals("AppData", StringComparison.OrdinalIgnoreCase)) return 0;
+        }
+        return depth >= 2 ? depth : 0;
     }
 }

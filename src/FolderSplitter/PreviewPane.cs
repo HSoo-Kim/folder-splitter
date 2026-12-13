@@ -33,15 +33,20 @@ internal sealed class PreviewPane : Panel
         BorderStyle = BorderStyle.None, Visible = false, AccessibleName = "Details pane"
     };
     private int detailsGeneration;
+    private sealed record ThumbnailRequest(string Path, int Size);
+    private readonly Func<string, int, Bitmap?> loadThumbnail;
+    private ThumbnailRequest? pendingThumbnail;
+    internal Task ThumbnailLoading { get; private set; } = Task.CompletedTask;
     private IPreviewHandler? handler;
     private PdfPreview? pdf;
     private Point? dragStart;
     private string messageKey = "Select a file to preview it.";
     private object[] messageArguments = [];
 
-    internal PreviewPane(UiText text)
+    internal PreviewPane(UiText text, Func<string, int, Bitmap?>? loadThumbnail = null)
     {
         this.text = text;
+        this.loadThumbnail = loadThumbnail ?? ShellThumbnail.Load;
         detachButton = Theme.Button(text.T("Detach preview"), "Detach preview",
             () => DetachRequested?.Invoke(this, EventArgs.Empty));
         detachButton.Dock = DockStyle.Right;
@@ -171,7 +176,7 @@ internal sealed class PreviewPane : Panel
     internal void ShowFile(string path)
     {
         if (string.Equals(path, CurrentPath, StringComparison.OrdinalIgnoreCase) &&
-            (handler is not null || pdf is not null || picture.Image is not null)) return;
+            (handler is not null || pdf is not null || picture.Image is not null || pendingThumbnail is not null)) return;
         Unload();
         CurrentPath = path;
         title.Text = Path.GetFileName(path);
@@ -189,14 +194,9 @@ internal sealed class PreviewPane : Panel
         if (PreviewHandlers.Find(Path.GetExtension(path)) is not { } id)
         {
             int size = Math.Clamp(Math.Max(ClientSize.Width, ClientSize.Height - title.Height), 256, 1600);
-            if (ShellThumbnail.Load(path, size) is { } image)
-            {
-                picture.Image = image;
-                picture.Visible = true;
-                message.Visible = false;
-            }
-            else SetMessage("No preview is available for this file type.");
-            Changed();
+            pendingThumbnail = new(path, size);
+            SetMessage("Loading preview...");
+            if (ThumbnailLoading.IsCompleted) ThumbnailLoading = LoadThumbnailsAsync();
             return;
         }
         try
@@ -218,6 +218,36 @@ internal sealed class PreviewPane : Panel
             SetMessage("Could not show a preview of this file.");
         }
         Changed();
+    }
+
+    // Shell extraction can block on disk or a codec. Keep one request running per pane
+    // and skip intermediate selections. Even A -> B -> A must discard the first A.
+    private async Task LoadThumbnailsAsync()
+    {
+        while (!IsDisposed && !Disposing && pendingThumbnail is { } request)
+        {
+            Bitmap? image;
+            try { image = await Task.Run(() => loadThumbnail(request.Path, request.Size)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                ArgumentException or ExternalException or InvalidOperationException)
+            {
+                image = null;
+            }
+            if (!ReferenceEquals(request, pendingThumbnail) || IsDisposed || Disposing)
+            {
+                image?.Dispose();
+                continue;
+            }
+            pendingThumbnail = null;
+            if (image is null) SetMessage("No preview is available for this file type.");
+            else
+            {
+                picture.Image = image;
+                picture.Visible = true;
+                message.Visible = false;
+            }
+            Changed();
+        }
     }
 
     internal void ShowMessage(string key, params object[] arguments)
@@ -290,6 +320,7 @@ internal sealed class PreviewPane : Panel
 
     internal void Unload()
     {
+        pendingThumbnail = null;
         if (pdf is { } currentPdf)
         {
             pdf = null;

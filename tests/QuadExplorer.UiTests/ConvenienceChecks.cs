@@ -20,6 +20,7 @@ internal static partial class Program
             Panes = [new PaneState { Tabs = [left] }, new PaneState { Tabs = [right] }]
         });
         using var form = new MainForm(session, []);
+        Exception? failure = null;
         form.Shown += async (_, _) =>
         {
             try
@@ -29,17 +30,7 @@ internal static partial class Program
                 foreach (var view in new[] { pane.ActiveView!, other.ActiveView! })
                     if (!view.HasNavigated) await NavigationSignal(view).WaitAsync(TimeSpan.FromSeconds(20));
 
-                nint header = 0, list = 0;
-                EnumChildWindows(pane.ActiveView!.Handle, (window, _) =>
-                {
-                    var name = new System.Text.StringBuilder(32);
-                    GetClassName(window, name, name.Capacity);
-                    if (name.ToString() == "SysHeader32") header = window;
-                    else if (name.ToString() == "SysListView32") list = window;
-                    return true;
-                }, 0);
-                var column = new HeaderRect();
-                HeaderItemRect(header, 0x1207, 0, ref column); // HDM_GETITEMRECT
+                var (header, list, column) = await ReadyColumnDivider(pane.ActiveView!);
                 nint At(int x) => (nint)(((column.Top + column.Bottom) / 2 << 16) | (x & 0xFFFF));
                 int widthBefore = (int)SendMessage(list, 0x101D, 0, 0); // LVM_GETCOLUMNWIDTH
                 PostMessage(header, 0x201, 1, At(column.Right - 1));
@@ -61,7 +52,8 @@ internal static partial class Program
                 // The header's grab offset inside the divider differs by a pixel between 96 and 120 DPI.
                 int grab = widthDuring - (widthBefore + 90);
                 Check(tracking && grab is >= 0 and <= 2 && !pendingPaint,
-                    "dragging a column divider resizes and repaints the column before the button is released");
+                    $"dragging a column divider resizes and repaints the column before the button is released " +
+                    $"(tracking={tracking}, before={widthBefore}, during={widthDuring}, pending={pendingPaint})");
                 Check(!form.ColumnDividerDragging && widthAfter == widthDuring - 50, "releasing the divider keeps the width where the mouse stopped");
                 var segments = ExplorerPane.PathSegments(@"C:\Users\Someone\Data");
                 Check(segments.Select(segment => segment.Label).SequenceEqual(["C:", "Users", "Someone", "Data"])
@@ -269,13 +261,42 @@ internal static partial class Program
                     && string.Equals(other.CurrentPath, right, StringComparison.OrdinalIgnoreCase),
                     "opening a workspace restores its panes and folders");
             }
-            catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
+            catch (Exception ex) { failure = ex; }
             finally { form.ExitApplication(); }
         };
         Application.Run(form);
+        // The persistence assertions require the save step above to have run.
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         Check(SessionStore.Load(session).Workspaces.Select(workspace => workspace.Name).SequenceEqual(["Research"]),
             "saved workspaces persist");
         Check(SessionStore.Load(session).AutoRestartMemory == 300, "the automatic restart threshold persists");
+    }
+
+    private static async Task<(nint Header, nint List, HeaderRect Column)> ReadyColumnDivider(ShellViewHost host)
+    {
+        await ItemCountKnown(host);
+        await NativeAppearanceIdle(() => host.SetViewModeAndSize(4, 16)); // Details
+
+        // Restored view modes and widths can leave a hidden header, or put the
+        // divider beyond the pane. Wait for the actual list and header to agree
+        // before posting the single drag. Never retry the drag or its assertions.
+        for (int i = 0; i < 100; i++)
+        {
+            if (i > 0) await Task.Delay(25);
+            nint list = NativeAppearanceList(host);
+            nint header = SendMessage(list, 0x101F, 0, 0); // LVM_GETHEADER
+            if (!DemoIsVisible(header) || SendMessage(list, 0x108F, 0, 0) != 1 ||
+                !NativeAppearanceGetClientRect(list, out var client) || client.Right < 220) continue;
+            int width = client.Right - 140; // the 90 px move and a margin
+            await NativeAppearanceIdle(() => SendMessage(list, 0x101E, 0, width)); // LVM_SETCOLUMNWIDTH
+            var column = new HeaderRect();
+            if (SendMessage(list, 0x101D, 0, 0) != width || SendMessage(list, 0x101F, 0, 0) != header ||
+                HeaderItemRect(header, 0x1207, 0, ref column) == 0 || column.Right - column.Left != width) continue;
+            Check(column.Right > 1 && column.Right + 90 < client.Right && column.Bottom > column.Top,
+                "the test starts on a visible column divider with room for the full drag");
+            return (header, list, column);
+        }
+        throw new TimeoutException("The Details header did not expose a stable divider inside the fixture.");
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]

@@ -39,7 +39,7 @@ internal sealed class IndexDirectory
         }
     }
 
-    internal static void Append(StringBuilder packed, string name, bool isDirectory) =>
+    internal static void Append(StringBuilder packed, ReadOnlySpan<char> name, bool isDirectory) =>
         packed.Append(isDirectory ? FolderMark : FileMark).Append(name).Append(Separator);
 
     internal static bool IsWellFormed(string packed, int count) =>
@@ -69,7 +69,22 @@ internal sealed class FileIndex
         Directories = directories;
         DeniedPaths = deniedPaths;
         BuiltUtc = builtUtc;
-        Count = roots.Length + directories.Sum(directory => directory.Count);
+        int count = roots.Length;
+        foreach (var directory in directories)
+            count = checked(count + directory.Count);
+        Count = count;
+    }
+
+    // IndexBuilder shares immutable records only after comparing the exact spelling
+    // and packed contents. A later scan timestamp alone needn't rewrite the cache.
+    internal bool SharesContentsWith(FileIndex other)
+    {
+        if (!Roots.SequenceEqual(other.Roots) || !DeniedPaths.SequenceEqual(other.DeniedPaths)) return false;
+        if (ReferenceEquals(Directories, other.Directories)) return true;
+        if (Directories.Length != other.Directories.Length) return false;
+        for (int i = 0; i < Directories.Length; i++)
+            if (!ReferenceEquals(Directories[i], other.Directories[i])) return false;
+        return true;
     }
 
     internal IReadOnlyList<SearchHit> Search(SearchQuery query, IReadOnlyList<string> priorityRoots,
@@ -100,16 +115,34 @@ internal sealed class FileIndex
             return [];
         var all = anchorsOnly ? null : new List<SearchHit>();
         var top = anchorsOnly ? new PathRanker.TopMatches(query, priorityRoots, limit) : null;
+        // Every name term is required. One scan of the packed names can reject a whole
+        // directory before unpacking entries or copying its path. Still check each hit below.
+        string? required = query.NameTerms.MaxBy(term => term.Length);
+        // An ordinal scan avoids case conversion on the entire index for uncased input.
+        var comparison = required is not null && required.All(IsUncased)
+            ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+        // A single path term must straddle the final separator to be an anchor.
+        // QueryAll also finds descendants, so it cannot use this shortcut.
+        bool singlePath = anchorsOnly && query.Terms.Length == 1 && query.PathTerms.Length == 1;
+        ReadOnlySpan<char> term = singlePath ? query.PathTerms[0] : default;
+        int split = term.LastIndexOf('\\');
+        var parentSuffix = singlePath ? term[..split] : default;
+        var leafPrefix = term[(split + 1)..];
         var buffer = ArrayPool<char>.Shared.Rent(512);
         try
         {
             if (includeRoots)
                 foreach (var root in Roots)
-                    Add(root.AsSpan(), true);
+                    if (Matches(root)) Add(root, true);
             for (int number = start; number < end; number++)
             {
                 var directory = Directories[number];
                 cancellationToken.ThrowIfCancellationRequested();
+                if (required is not null && !directory.Packed.Contains(required, comparison)) continue;
+                if (singlePath && (leafPrefix.IsEmpty ||
+                    !directory.Path.AsSpan().TrimEnd('\\').EndsWith(parentSuffix, StringComparison.OrdinalIgnoreCase)))
+                    continue;
                 var parentLength = directory.Path.Length;
                 var separator = directory.Path.EndsWith('\\') ? 0 : 1;
                 var prefixLength = parentLength + separator;
@@ -127,11 +160,14 @@ internal sealed class FileIndex
                     var rest = packed[(position + 1)..];
                     var name = rest[..rest.IndexOf(IndexDirectory.Separator)];
                     position += name.Length + 2;
-                    if (!query.MatchesName(name, anchorsOnly))
+                    if (singlePath ? !name.StartsWith(leafPrefix, StringComparison.OrdinalIgnoreCase)
+                        : !query.MatchesName(name, anchorsOnly))
                         continue;
                     EnsureCapacity(prefixLength + name.Length);
                     name.CopyTo(buffer.AsSpan(prefixLength));
-                    Add(buffer.AsSpan(0, prefixLength + name.Length), isDirectory);
+                    var path = buffer.AsSpan(0, prefixLength + name.Length);
+                    if (singlePath || query.PathTerms.Length == 0 || Matches(path))
+                        Add(path, isDirectory);
                 }
             }
             return all is not null ? all : top!.Results();
@@ -141,15 +177,19 @@ internal sealed class FileIndex
             ArrayPool<char>.Shared.Return(buffer);
         }
 
+        bool Matches(ReadOnlySpan<char> path) => anchorsOnly ? query.IsAnchor(path) : query.Matches(path);
+
+        static bool IsUncased(char c) => c is >= '0' and <= '9'
+            or >= '\uAC00' and <= '\uD7A3' // Hangul syllables
+            or >= '\u4E00' and <= '\u9FFF' // CJK unified ideographs
+            or >= '\u3040' and <= '\u30FF'; // Hiragana and Katakana
+
         void Add(ReadOnlySpan<char> path, bool isDirectory)
         {
-            if (anchorsOnly ? query.IsAnchor(path) : query.Matches(path))
-            {
-                if (all is not null)
-                    all.Add(new SearchHit(path.ToString(), isDirectory));
-                else
-                    top!.Add(path, isDirectory);
-            }
+            if (all is not null)
+                all.Add(new SearchHit(path.ToString(), isDirectory));
+            else
+                top!.Add(path, isDirectory);
         }
 
         void EnsureCapacity(int length)

@@ -130,8 +130,15 @@ internal static class Theme
     private static readonly Color FolderFront = Color.FromArgb(245, 192, 66);
 
     // Segoe Fluent Icons ships only with Windows 11; Windows 10 has the same glyphs in Segoe MDL2 Assets.
-    private static readonly HashSet<string> Installed = new System.Drawing.Text.InstalledFontCollection().Families
-        .Select(family => family.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Installed = InstalledFontNames();
+    private static HashSet<string> InstalledFontNames()
+    {
+        using var collection = new System.Drawing.Text.InstalledFontCollection();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var family in collection.Families)
+            using (family) names.Add(family.Name);
+        return names;
+    }
     public static readonly string IconFont = Installed.Contains("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
     // Windows 11's UI typeface; Windows 10 keeps Segoe UI. Section titles use the semibold cut instead of bold.
     public static readonly string UiFace = Installed.Contains("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -150,6 +157,19 @@ internal static class Theme
     public static bool IsDark => current.Dark;
     // Font for the Shell file lists; null keeps Windows' own list font.
     public static (string Face, float Points)? ListFont { get; set; }
+    internal static (string Face, float Points) SystemListFont()
+    {
+        using var font = SystemFonts.IconTitleFont!;
+        return (font.Name, font.SizeInPoints);
+    }
+
+    internal static (string Face, float Points)? ListFontChoice(string? family, string size)
+    {
+        if (family is null && size == "normal") return null;
+        var (face, points) = SystemListFont();
+        return (family ?? face, points + (size switch { "small" => -0.75f, "large" => 1.5f, _ => 0f }));
+    }
+
     public static Color Sidebar => current.SidebarColor ?? Canvas;
     public static Color ListBack => current.ListColor ?? Surface;
     public static Color SortColumn => current.SortColor ?? Canvas;

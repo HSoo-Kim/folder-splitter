@@ -137,7 +137,8 @@ internal sealed class TabDockOverlay : Form
                         Theme.PaintGroupPill(graphics, region, group.Color, true);
                         string caption = group.Collapsed
                             ? $"{group.Name} +{plan.IncomingCount}" : group.Name;
-                        TextRenderer.DrawText(graphics, caption, SystemFonts.MenuFont, region,
+                        using var font = SystemFonts.MenuFont;
+                        TextRenderer.DrawText(graphics, caption, font, region,
                             Theme.GroupTextColor(group.Color), TextFormatFlags.HorizontalCenter
                             | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                     }

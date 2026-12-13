@@ -15,6 +15,7 @@ internal sealed class AddressCandidates : Form
     private readonly ToolTip tips = new();
     private readonly object iconGate = new();
     private readonly Dictionary<SearchHit, Bitmap> icons = [];
+    private readonly HashSet<SearchHit> awaitingPaint = [];
     private readonly Func<SearchHit, Bitmap?> loadIcon;
     private SearchHit[] pendingIcons = [];
     private int iconGeneration;
@@ -33,7 +34,7 @@ internal sealed class AddressCandidates : Form
     }
     private int lastSelectable;
     internal bool MoreSelected => rows.SelectedItem is FooterRow { Kind: CandidateFooter.More };
-    internal IReadOnlyList<SearchHit> Hits => rows.Items.OfType<SearchHit>().ToArray();
+    internal IReadOnlyList<SearchHit> Hits { get; private set; } = [];
     internal SearchHit? SelectedHit => rows.SelectedItem as SearchHit;
 
     internal AddressCandidates(int pane, Func<SearchHit, Bitmap?>? loadIcon = null)
@@ -101,7 +102,13 @@ internal sealed class AddressCandidates : Form
     internal void Present(TextBox address, IReadOnlyList<SearchHit> hits, string? message = null,
         (CandidateFooter Kind, string Text)? footer = null, int select = 0)
     {
-        QueueIcons(message is null ? hits : []);
+        Hits = message is null ? hits : [];
+        QueueIcons(Hits);
+        if (hoveredPath is not null)
+        {
+            hoveredPath = null;
+            tips.SetToolTip(rows, null);
+        }
         rows.BeginUpdate();
         try
         {
@@ -150,7 +157,24 @@ internal sealed class AddressCandidates : Form
             rows.SelectedIndex = Math.Clamp(rows.SelectedIndex + delta, 0, lastSelectable);
     }
 
+    internal void MovePage(int direction) =>
+        MoveSelection(direction * Math.Max(1, rows.ClientSize.Height / rows.ItemHeight - 1));
+
     private void HideOnOwnerChange(object? sender, EventArgs e) => Hide();
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        // Cancel pending Shell calls when the popup closes. Already loaded icons can
+        // be reused by the next edit and are pruned against its results in QueueIcons.
+        if (!Visible)
+            lock (iconGate)
+            {
+                iconGeneration++;
+                pendingIcons = [];
+                awaitingPaint.Clear();
+            }
+        base.OnVisibleChanged(e);
+    }
 
     private int Scale(int value) => Math.Max(1, (int)Math.Round(value * DeviceDpi / 96d));
 
@@ -158,7 +182,7 @@ internal sealed class AddressCandidates : Form
     {
         base.OnDpiChanged(e);
         rows.ItemHeight = Math.Max(Scale(42), Font.Height * 2 + Scale(10));
-        QueueIcons(Hits, reload: true);
+        QueueIcons(Visible ? Hits : [], reload: true);
         rows.Invalidate();
     }
 
@@ -167,6 +191,7 @@ internal sealed class AddressCandidates : Form
         lock (iconGate)
         {
             iconGeneration++;
+            awaitingPaint.Clear();
             // The popup never shows more than its largest page. Bound memory
             // even if another caller supplies an unexpectedly large result set.
             var current = hits.Take(ResultLimits[^1]).Distinct().ToArray();
@@ -233,8 +258,17 @@ internal sealed class AddressCandidates : Form
                         break;
                     }
                     icons.Add(hit, image);
+                    // Rows not yet drawn will find the image on their first paint.
+                    if (!awaitingPaint.Remove(hit)) continue;
                 }
-                try { BeginInvoke(() => { if (!IsDisposed) rows.Invalidate(); }); }
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (!IsDisposed && Visible && generation == iconGeneration)
+                            rows.Invalidate(new Rectangle(0, 0, Scale(32), rows.ClientSize.Height));
+                    });
+                }
                 catch (InvalidOperationException) { /* Handle destroyed or not yet created. */ }
             }
         }
@@ -272,7 +306,10 @@ internal sealed class AddressCandidates : Form
         var iconBounds = new Rectangle(e.Bounds.Left + Scale(7),
             e.Bounds.Top + (e.Bounds.Height - iconSize) / 2, iconSize, iconSize);
         lock (iconGate)
+        {
             if (icons.TryGetValue(hit, out Bitmap? image)) e.Graphics.DrawImage(image, iconBounds);
+            else awaitingPaint.Add(hit);
+        }
         int titleLeft = e.Bounds.Left + Scale(39);
         var title = new Rectangle(titleLeft, e.Bounds.Top + Scale(3),
             Math.Max(0, e.Bounds.Right - titleLeft - Scale(7)), Font.Height + 2);
@@ -324,6 +361,7 @@ internal sealed class AddressCandidates : Form
                 iconsDisposed = true;
                 iconGeneration++;
                 pendingIcons = [];
+                awaitingPaint.Clear();
                 foreach (Bitmap image in icons.Values) image.Dispose();
                 icons.Clear();
             }

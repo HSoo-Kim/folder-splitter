@@ -118,11 +118,57 @@ internal static partial class Program
                 candidates.Dispose();
                 using (var afterDispose = candidates.CopyIcon(shortcutHit))
                     Check(afterDispose is null, "disposing the dropdown releases its icon cache");
+                await CheckIconWork(address, folder, hide: false);
+                await CheckIconWork(address, folder, hide: true);
             }
             catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
             finally { release.Set(); Theme.Set("light"); owner.Close(); }
         };
         Application.Run(owner);
+    }
+
+    private static async Task CheckIconWork(TextBox address, string folder, bool hide)
+    {
+        var hits = Enumerable.Range(0, 500).Select(i => new SearchHit(Path.Combine(folder, $"{i}.txt"), false)).ToArray();
+        var entered = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int reads = 0;
+        using var popup = new AddressCandidates(1, _ =>
+        {
+            if (++reads == 1)
+            {
+                entered.SetResult(Thread.CurrentThread);
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+            return new Bitmap(16, 16);
+        });
+        var rows = popup.Controls.OfType<ListBox>().Single();
+        int updates = 0;
+        Thread worker;
+        try
+        {
+            popup.Present(address, hits);
+            worker = await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            rows.Refresh();
+            rows.Invalidated += (_, e) =>
+            {
+                if (e.InvalidRect.Width < rows.ClientSize.Width) updates++;
+            };
+            if (hide) popup.Hide();
+        }
+        finally { release.Set(); }
+        Check(await Task.Run(() => worker.Join(TimeSpan.FromSeconds(10))), "icon worker exits after completing or hiding a page");
+        await NativeAppearanceDispatch(address);
+        using var first = popup.CopyIcon(hits[0]);
+        using var last = popup.CopyIcon(hits[^1]);
+        if (hide)
+            Check(reads == 1 && first is null && last is null, "hiding the popup abandons its pending icon reads and late bitmap");
+        else
+        {
+            Check(first is not null && last is not null, "offscreen icons remain available on scroll");
+            Check(updates > 0 && updates <= rows.ClientSize.Height / rows.ItemHeight + 1,
+                $"only the visible icon gutter is invalidated ({updates} updates for 500 results)");
+        }
     }
 
     private static async Task WaitForAddressIcon(AddressCandidates candidates, SearchHit hit)

@@ -19,8 +19,12 @@ internal static class Program
         {
             QuerySemantics();
             Ranking();
+            PackedQueryParity();
             await CompactIndex();
             ScopeExclusions(root);
+            ReuseUnchangedFolders(root);
+            ReconcilePublishedFolders(root);
+            await SnapshotWrites(root);
             await DeniedReconciliation(root);
             await DeniedRootRecoveryKeepsHealthyWatcher(root);
             await UnwritableStore(root);
@@ -146,6 +150,35 @@ internal static class Program
             "Asking for one more than shown reports a further page when 51 match");
     }
 
+    private static void PackedQueryParity()
+    {
+        IndexDirectory[] directories =
+        [
+            new(@"C:\", [new("PLAN", true), new("file.txt", false)]),
+            new(@"C:\PLAN", [new("2026", true), new("2026 early.txt", false), new("X2026.txt", false)]),
+            new(@"C:\Xplan", [new("2026.txt", false), new("Résumé.TXT", false)]),
+            new(@"C:\plan\2026", [new("child.txt", false), new("2026.txt", false)]),
+            new(@"C:\자료", [new("보고서1.PDF", false), new("회의 자료", true), new("予定表", false), new("メモ", false)]),
+            new(@"C:\empty", [])
+        ];
+        var index = new FileIndex([], directories, [], DateTime.UtcNow);
+        var files = directories.SelectMany(d => d.Entries.Select(e =>
+            new SearchHit(Path.Combine(d.Path, e.Name), e.IsDirectory))).ToArray();
+        string[] priority = [@"C:\Xplan"];
+        foreach (var text in new[] { "plan/2026", "PLAN/20", "plan/", "/2026", @"C:\fi", "plan/2026/child",
+            "plan/2026 child", "plan/2026 2026/ch", "TXT early", "é", "보고서1", "자료/보고", "pdf 보고서",
+            "\"회의 자료\"", "予定", "メモ", "df", "ffile", "missing", "" })
+        {
+            var query = SearchQuery.Parse(text);
+            var expected = files.Where(hit => query.Matches(hit.FullPath));
+            Check(index.Search(query, [], int.MaxValue, false, default).SequenceEqual(expected),
+                $"Packed search matches the full-path predicate for [{text}]");
+            var ranked = PathRanker.Rank(query, files.Where(hit => query.IsAnchor(hit.FullPath)), priority, 5);
+            Check(index.Search(query, priority, 5, true, default).SequenceEqual(ranked),
+                $"Packed search preserves anchor ranking for [{text}]");
+        }
+    }
+
     private static async Task CompactIndex()
     {
         var directories = Enumerable.Range(0, 80).Select(number =>
@@ -183,6 +216,112 @@ internal static class Program
         cancellation.Cancel();
         Throws<OperationCanceledException>(() => index.Search(query, [], 1, true, cancellation.Token),
             "Index query cancellation");
+    }
+
+    private static void ReuseUnchangedFolders(string workspace)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(workspace, "rescan")).FullName;
+        string cache = Path.Combine(root, "owned.index");
+        string sub = Directory.CreateDirectory(Path.Combine(root, "sub")).FullName;
+        foreach (var name in new[] { "owned.index", "owned.index.10.tmp", "owned.index.keep", "owned.index2.tmp" })
+            Write(Path.Combine(root, name));
+        Write(Path.Combine(sub, "owned.index"));
+        Write(Path.Combine(sub, "변경.txt"));
+        var builder = new IndexBuilder([root], cache);
+        var first = builder.Build(default);
+        var second = new IndexBuilder([root], cache, snapshot: first).Build(default);
+        IndexDirectory Folder(FileIndex index, string path) => index.Directories.Single(dir => dir.Path == path);
+        Check(ReferenceEquals(Folder(first, root), Folder(second, root)) &&
+            ReferenceEquals(Folder(first, sub), Folder(second, sub)), "An unchanged rescan shares the original packed folders");
+        Check(Folder(first, root).Entries.Select(entry => entry.Name).Order().SequenceEqual(
+            new[] { "owned.index.keep", "owned.index2.tmp", "sub" }.Order()) &&
+            Folder(first, sub).Entries.Any(entry => entry.Name == "owned.index"),
+            "Only the exact store and its temporary files in the store directory are excluded");
+        File.Move(Path.Combine(sub, "변경.txt"), Path.Combine(sub, "변경.TXT"));
+        var third = builder.Build(default);
+        Check(ReferenceEquals(Folder(first, root), Folder(third, root)) &&
+            Folder(first, sub).Entries.Any(entry => entry.Name == "변경.txt") &&
+            Folder(third, sub).Entries.Any(entry => entry.Name == "변경.TXT"),
+            "A case-only rename changes the rescanned folder without modifying the published snapshot");
+    }
+
+    private static void ReconcilePublishedFolders(string workspace)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(workspace, "notifications")).FullName;
+        string store = Path.Combine(workspace, "notifications.index");
+        string folder = Directory.CreateDirectory(Path.Combine(root, "group")).FullName;
+        string first = Path.Combine(folder, "first.txt"), second = Path.Combine(folder, "second.txt");
+        Write(first);
+        var builder = new IndexBuilder([root], store);
+        var published = builder.Build(default);
+        string temporary = Path.Combine(folder, "short-lived.tmp");
+        Write(temporary);
+        File.Delete(temporary);
+        var unchanged = builder.Reconcile([temporary, temporary], default);
+        Check(ReferenceEquals(published.Directories, unchanged.Directories) && unchanged.SharesContentsWith(published),
+            "Notifications for a vanished file reuse the unchanged directory array");
+        var seeded = new IndexBuilder([root], store, snapshot: published).Reconcile([temporary], default);
+        Check(ReferenceEquals(published.Directories, seeded.Directories),
+            "The first unchanged watcher batch can reuse a loaded snapshot");
+
+        static bool Listed(FileIndex index, string name) => index.Directories.Any(
+            dir => dir.Entries.Any(entry => entry.Name == name));
+        File.Move(first, second);
+        var renamed = builder.Reconcile([first, second], default);
+        Check(renamed.Count == published.Count && !renamed.SharesContentsWith(published)
+            && Listed(renamed, "second.txt") && !Listed(renamed, "first.txt")
+            && Listed(published, "first.txt") && !Listed(published, "second.txt"),
+            "A rename with the same entry count leaves readers of the old array untouched");
+        var again = builder.Reconcile([second], default);
+        Check(ReferenceEquals(renamed.Directories, again.Directories),
+            "Repeated notifications share the latest array after a real change");
+
+        File.Delete(second);
+        Directory.Delete(folder);
+        var removed = builder.Reconcile([folder], default);
+        Check(removed.Directories.Length == 1 && removed.Count == 1 && Listed(again, "second.txt"),
+            "Removing a subtree publishes a new array without changing the prior snapshot");
+        Directory.CreateDirectory(folder);
+        Write(first);
+        var restored = builder.Reconcile([folder], default);
+        Check(restored.Count == published.Count && Listed(restored, "first.txt") && !Listed(removed, "first.txt"),
+            "Recreating a subtree invalidates the cached array");
+        File.Move(first, second);
+        var rebuilt = builder.Build(default);
+        Check(Listed(rebuilt, "second.txt") && !Listed(rebuilt, "first.txt") && Listed(restored, "first.txt"),
+            "A full rebuild cannot retain stale entries from an earlier notification batch");
+    }
+
+    private static async Task SnapshotWrites(string workspace)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(workspace, "snapshot-refresh")).FullName;
+        string store = Path.Combine(workspace, "snapshot-refresh.index");
+        var entries = Enumerable.Range(0, 512).Select(i => new IndexEntry($"결과-資料-📁-{i}.txt", false)).ToArray();
+        var large = new FileIndex([root], [new IndexDirectory(root, entries)], [], DateTime.UtcNow);
+        IndexStore.Save(store, [root], large, default);
+        Check(IndexStore.Load(store, [root], default)!.Directories[0].Entries.SequenceEqual(entries),
+            "UTF-8 snapshot strings larger than the read buffer preserve every name");
+
+        async Task Refresh()
+        {
+            using var backend = new IndependentSearchBackend([root], store);
+            using var scan = new Observation(backend, () => backend.IsReady, rescan: true);
+            await backend.BuildOrLoadAsync().WaitAsync(Deadline);
+            await scan.Completion.Task.WaitAsync(Deadline);
+        }
+
+        Write(Path.Combine(root, "before.txt"));
+        await Refresh();
+        Check(IndexStore.Load(store, [root], default)!.Directories[0].Entries.Single().Name == "before.txt",
+            "Startup replaces a stale snapshot after reconciliation");
+        var stamp = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(store, stamp);
+        await Refresh();
+        Check(File.GetLastWriteTimeUtc(store) == stamp, "Unchanged startup leaves the existing snapshot untouched");
+        Write(Path.Combine(root, "after.txt"));
+        await Refresh();
+        Check(IndexStore.Load(store, [root], default)!.Directories[0].Entries.Any(entry => entry.Name == "after.txt"),
+            "An offline change still reaches the snapshot on the next start");
     }
 
     private static async Task RealIndex(string workspace)
@@ -466,6 +605,11 @@ internal static class Program
         SHA256.HashData(corrupt.AsSpan(0, corrupt.Length - 32), corrupt.AsSpan(corrupt.Length - 32));
         File.WriteAllBytes(store, corrupt);
         Check(IndexStore.Load(store, [root], CancellationToken.None) is null, "Valid checksum unsupported version rejected");
+        corrupt = saved.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(16), -1); // configured root count
+        SHA256.HashData(corrupt.AsSpan(0, corrupt.Length - 32), corrupt.AsSpan(corrupt.Length - 32));
+        File.WriteAllBytes(store, corrupt);
+        Check(IndexStore.Load(store, [root], CancellationToken.None) is null, "Malformed counts fall back to rebuilding the snapshot");
         File.WriteAllBytes(store, saved);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();

@@ -246,15 +246,19 @@ internal static partial class Program
                 // With Windows' own default the Shell keeps handling activation. Never run this leg while the real
                 // default would start Folder Splitter, which would hand the folder to the user's running app.
                 if (ShellViewHost.FolderVerbOpensElsewhere(Registry.ClassesRoot, other))
-                    throw new InvalidOperationException("Turn off 'Open folders in Folder Splitter by default' before this check.");
-                ShellViewHost.FolderOpensElsewhere = _ => false;
-                await OitReady(host);
-                await FoDoubleClick(host, other);
-                Check(host.LocationPath == other && host.InPlaceFolderActivations == 2,
-                    "with Windows' own folder default the Shell still opens the folder itself");
+                    Console.WriteLine("SKIP Windows-owned folder activation: an external default is active. Leaving it unchanged.");
+                else
+                {
+                    ShellViewHost.FolderOpensElsewhere = _ => false;
+                    await OitReady(host);
+                    await FoDoubleClick(host, other);
+                    Check(host.LocationPath == other && host.InPlaceFolderActivations == 2,
+                        "with Windows' own folder default the Shell still opens the folder itself");
+                }
 
                 using var scratch = Registry.CurrentUser.CreateSubKey(rootPath);
                 form.ApplicationContext.FolderOpening = new FolderOpenRegistration(scratch, FoExecutable);
+                form.RefreshSharedSettings();
                 var registration = form.ApplicationContext.FolderOpening;
                 var settings = form.Controls.OfType<ToolStrip>().SelectMany(strip => strip.Items.OfType<ToolStripDropDownButton>())
                     .Single(item => item.AccessibleName == "Settings");

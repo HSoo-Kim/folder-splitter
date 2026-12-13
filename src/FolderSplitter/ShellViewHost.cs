@@ -7,7 +7,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
 {
     private IExplorerBrowser? browser;
     private IShellView? view;
-    private uint cookie;
+    private uint? cookie;
     private bool initialized;
     private readonly Label error;
     private readonly UiText text;
@@ -74,10 +74,11 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
             var rect = new NativeRect(ClientSize.Width, ClientSize.Height);
             var settings = new FolderSettings { ViewMode = 4, Flags = 0x02000000 }; // Details; full row select.
             browser.Initialize(Handle, ref rect, ref settings);
+            initialized = true; // Destroy is now required even if setting up the property bag or events fails.
             // Like File Explorer, remember each folder's grouping, sort and view mode under this app's name.
             browser.SetPropertyBag("FolderSplitter");
-            initialized = true;
-            browser.Advise(this, out cookie);
+            browser.Advise(this, out uint subscription);
+            cookie = subscription;
             BrowseToFolder(requestedLocation);
         }
         catch (COMException ex) { ReportError(ex.Message); }
@@ -378,7 +379,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         if (Theme.ListFont is null && !customFont) return;
         nint list = ListWindow();
         if (list == 0) return;
-        var (face, points) = Theme.ListFont ?? (SystemFonts.IconTitleFont!.Name, SystemFonts.IconTitleFont.SizeInPoints);
+        var (face, points) = Theme.ListFont ?? Theme.SystemListFont();
         nint font = ListFonts.Get(face, -(int)Math.Round(points * DeviceDpi / 72d));
         SendMessage(list, 0x0030, font, 1); // WM_SETFONT, redraw
         SendMessage(SendMessage(list, 0x101F, 0, 0), 0x0030, font, 1); // the column header (LVM_GETHEADER)
@@ -388,16 +389,17 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
     // The details list window inside the folder view, or 0 in views that have none.
     private nint ListWindow()
     {
+        if (!IsHandleCreated) return 0;
+        const string listClass = "SysListView32";
+        var name = new System.Text.StringBuilder(32);
         nint list = 0;
-        if (IsHandleCreated)
-            EnumChildWindows(Handle, (window, _) =>
-            {
-                var name = new System.Text.StringBuilder(32);
-                GetClassName(window, name, name.Capacity);
-                if (name.ToString() != "SysListView32") return true;
-                list = window;
-                return false;
-            }, 0);
+        EnumChildWindows(Handle, (window, _) =>
+        {
+            if (GetClassName(window, name, name.Capacity) != listClass.Length || !name.Equals(listClass.AsSpan()))
+                return true;
+            list = window;
+            return false;
+        }, 0);
         return list;
     }
 
@@ -509,24 +511,49 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
     {
         base.OnResize(e);
         if (initialized) browser?.SetRect(0, new NativeRect(ClientSize.Width, ClientSize.Height));
-        ApplyDetailsAppearance();
+        ApplyDetailsAppearance(resizing: true);
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
-        ReleaseView();
-        if (browser is not null)
+        try
         {
-            if (cookie != 0) browser.Unadvise(cookie);
-            if (initialized) browser.Destroy();
-            Marshal.ReleaseComObject(browser);
-            browser = null;
-            initialized = false;
-            cookie = 0;
+            try { ReleaseView(); }
+            finally { ReleaseBrowser(); }
         }
-        foreach (var background in navigationBackgrounds.ToArray()) background.ReleaseHandle();
-        navigationBackgrounds.Clear();
-        base.OnHandleDestroyed(e);
+        finally
+        {
+            foreach (var background in navigationBackgrounds.ToArray()) background.ReleaseHandle();
+            navigationBackgrounds.Clear();
+            base.OnHandleDestroyed(e);
+        }
+    }
+
+    private void ReleaseBrowser()
+    {
+        if (browser is not { } current) return;
+        // Native teardown can send messages back to this control.
+        var subscription = cookie;
+        bool destroy = initialized;
+        browser = null;
+        initialized = false;
+        cookie = null;
+        try
+        {
+            if (destroy) DestroyBrowser(current, subscription);
+        }
+        finally { Marshal.ReleaseComObject(current); }
+    }
+
+    internal static void DestroyBrowser(IExplorerBrowser current, uint? subscription)
+    {
+        if (subscription is uint id)
+        {
+            try { current.Unadvise(id); }
+            catch (COMException) { /* A disconnected event sink must not prevent Destroy. */ }
+        }
+        try { current.Destroy(); }
+        catch (COMException) { /* The Shell may already have torn down its window. */ }
     }
 
     protected override void Dispose(bool disposing)
@@ -550,21 +577,20 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         ReleaseDetailsAppearance();
         itemCountTimer.Stop();
         SetItemCount(null);
-        if (enumerationSource is not null)
-        {
-            ComEventsHelper.Remove(enumerationSource, FolderViewEvents, 201, enumerationDone);
-            Marshal.ReleaseComObject(enumerationSource);
-            enumerationSource = null;
-        }
-        if (selectionSource is not null)
-        {
-            ComEventsHelper.Remove(selectionSource, FolderViewEvents, 200, selectionChanged);
-            Marshal.ReleaseComObject(selectionSource);
-            selectionSource = null;
-        }
+        RemoveSource(ref enumerationSource, 201, enumerationDone);
+        RemoveSource(ref selectionSource, 200, selectionChanged);
         if (view is null) return;
         Marshal.ReleaseComObject(view);
         view = null;
+
+        static void RemoveSource(ref object? source, int eventId, Action handler)
+        {
+            if (source is not { } current) return;
+            source = null;
+            try { ComEventsHelper.Remove(current, FolderViewEvents, eventId, handler); }
+            catch (COMException) { /* The event source can disconnect before the view closes. */ }
+            finally { Marshal.ReleaseComObject(current); }
+        }
     }
 
     private void ReportError(string message)

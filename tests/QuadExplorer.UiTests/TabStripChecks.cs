@@ -102,8 +102,16 @@ internal static partial class Program
                     && pane.TabList.Bounds.Right <= strip.ClientSize.Width,
                     "the new tab and tab list buttons stay inside the tab row");
                 Check(pane.TabList.DropDownItems.Count == pane.TabButtons.Count, "the tab list names every tab");
+                var entries = pane.TabList.DropDownItems.Cast<ToolStripItem>().ToArray();
+                int oldWidth = form.Width;
+                form.Width -= 12;
+                form.Width = oldWidth;
+                Check(entries.SequenceEqual(pane.TabList.DropDownItems.Cast<ToolStripItem>()),
+                    "a width-only layout reuses every overflow menu item");
 
                 pane.TabList.DropDownItems[^1].PerformClick();
+                Check(((ToolStripMenuItem)entries[^1]).Checked && entries.OfType<ToolStripMenuItem>().Count(i => i.Checked) == 1,
+                    "the reused list follows the selected tab");
                 Check(pane.SelectedIndex == pane.TabButtons.Count - 1 && pane.TabButtons[^1].Available
                     && !pane.TabButtons[0].Available, "choosing a hidden tab from the list selects and reveals it");
 
@@ -131,6 +139,7 @@ internal static partial class Program
                 while (pane.TabCount > 1) pane.CloseTab(pane.TabCount - 1);
                 Check(!pane.TabList.Available && pane.TabButtons[0].Width > Scaled(240),
                     "closing tabs hides the list and lets the last tab grow again");
+                Check(entries.All(item => item.IsDisposed), "the hidden overflow list releases its old menu items");
             }
             catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
             finally { form.ExitApplication(); }
@@ -157,14 +166,20 @@ internal static partial class Program
                     if (!view.HasNavigated) await NavigationSignal(view).WaitAsync(TimeSpan.FromSeconds(20));
                 form.Size = new Size(1500, 950);
                 form.Refresh();
+                int resizes = 0;
+                for (int i = 0; i < 4; i++)
+                    form.GetPane(i).ActiveView!.Resize += (_, _) => resizes++;
                 var watch = System.Diagnostics.Stopwatch.StartNew();
+                long start = GC.GetAllocatedBytesForCurrentThread();
                 const int steps = 40;
                 for (int i = 0; i < steps; i++)
                 {
                     form.Size = i % 2 == 0 ? new Size(1300, 850) : new Size(1500, 950);
                     form.Refresh();
                 }
-                Console.WriteLine($"METRIC resize_ms_per_step={watch.Elapsed.TotalMilliseconds / steps:F2}");
+                watch.Stop();
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+                Console.WriteLine($"METRIC resize_ms_per_step={watch.Elapsed.TotalMilliseconds / steps:F2} ui_bytes_per_step={bytes / steps} view_resizes={resizes} steps={steps}");
             }
             catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
             finally { form.ExitApplication(); }
