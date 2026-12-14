@@ -54,6 +54,6 @@ Folder Splitter는 앱 안에서 결과를 관련도순으로 정렬했습니다
 
 ## Windows 0.9.1의 변경 사항
 
-압축 파일을 하나 선택하거나 압축 폴더를 열면 해당 영역에서 **모두 압축 풀기**를 실행할 수 있습니다. 저장 위치를 지정할 수 있고, 예전 파란색 폴더 아이콘을 복원했습니다.
+압축 파일을 하나 선택하거나 압축 폴더를 열면 해당 영역에서 **압축 풀기**를 실행할 수 있습니다. 저장 위치를 지정할 수 있고, 예전 파란색 폴더 아이콘을 복원했습니다.
 
 [단축키](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#shortcuts) · [설정과 백업](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#settings) · [소스 빌드](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#build) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.1) · [MIT 라이선스](LICENSE)

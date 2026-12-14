@@ -83,7 +83,8 @@ internal static partial class Program
                 Check(!button.Available, "a mixed selection does not offer extraction");
                 Check(host.SelectPaths([zip]) == 1 && await FtdEventually(() => button.Visible),
                     "a single ZIP selection automatically reveals Extract all");
-                Check(button.ToolTipText == "모두 압축 풀기" && button.Placement == ToolStripItemPlacement.Main,
+                Check(button.Text == "압축 풀기" && button.ToolTipText == "압축 풀기"
+                    && button.Placement == ToolStripItemPlacement.Main,
                     "Korean Extract all is directly available in the pane");
                 Capture(strip, "toolbar-ko");
                 int originalWidth = form.Width;
@@ -93,7 +94,7 @@ internal static partial class Program
                 Capture(strip, "toolbar-compact");
                 Check(button.Visible && button.Placement == ToolStripItemPlacement.Main
                     && button.DisplayStyle == ToolStripItemDisplayStyle.None && strip.ClientRectangle.Contains(button.Bounds)
-                    && button.ToolTipText == "모두 압축 풀기", "a narrow pane keeps the localized icon on the command bar");
+                    && button.ToolTipText == "압축 풀기", "a narrow pane keeps the localized icon on the command bar");
                 Check(!Descendants(form.GetPane(1)).OfType<ToolStrip>().Single(s => s.AccessibleName == "Pane 2 commands")
                     .Items.Cast<ToolStripItem>().Single(i => i.AccessibleName == "Pane 2 Extract all").Available,
                     "the other pane does not inherit this pane's archive");
@@ -104,7 +105,8 @@ internal static partial class Program
                 Check(!filter.Available || !button.Bounds.IntersectsWith(filter.Bounds), "the command leaves the filter accessible");
                 Click(dialog =>
                 {
-                    Check(dialog.Destination == destination && dialog.ShowFiles, "extract defaults to a sibling folder and opens it on completion");
+                    Check(dialog.Text == "압축 풀기" && dialog.Destination == destination && dialog.ShowFiles,
+                        "the Korean dialog shows the localized title and defaults to opening the sibling folder");
                     Capture(dialog, "dialog-ko");
                     var input = Descendants(dialog).OfType<TextBox>().Single();
                     input.Text = "relative";
