@@ -8,7 +8,7 @@
 
 | ダウンロード | 動作環境 | 起動方法 |
 | --- | --- | --- |
-| **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
+| **[Windows 0.9.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.1/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 以降、Apple シリコンまたは Intel | 展開したアプリを「アプリケーション」に移動します。[Mac 版ガイド（英語）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
 
 <picture>
@@ -52,8 +52,8 @@ Windows x64 の PC 1 台で、同じ 2,418,216 件のファイルとフォルダ
 
 Folder Splitter はアプリ内で関連度順に並べます。Everything は EFU ファイルリストを検索し、名前順の結果を IPC で返す時間も含みます。インデックス作成と画面描画の時間は除いています。 [測定方法と追加の検証結果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#performance)
 
-## Windows 版 0.9.0 の変更点
+## Windows 版 0.9.1 の変更点
 
-ファイル名やパスの検索が速くなりました。ペインのサイズ変更時の再描画を減らし、写真のプレビュー用サムネイルをバックグラウンドで読み込みます。
+圧縮ファイルを選択するか開くと、そのペインで **すべて展開** を実行し、展開先を指定できます。以前の青いフォルダーアイコンも復元しました。
 
-[ショートカット](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#shortcuts) · [設定とバックアップ](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#settings) · [ビルド手順](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#build) · [リリースノート（韓国語）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT ライセンス](LICENSE)
+[ショートカット](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#shortcuts) · [設定とバックアップ](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#settings) · [ビルド手順](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#build) · [リリースノート（韓国語）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.1) · [MIT ライセンス](LICENSE)

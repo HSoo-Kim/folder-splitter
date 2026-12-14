@@ -8,7 +8,7 @@
 
 | 下载 | 系统要求 | 启动方法 |
 | --- | --- | --- |
-| **[Windows 0.9.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.0/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
+| **[Windows 0.9.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.1/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 及以上，Apple 芯片或 Intel | 解压后将应用移到“应用程序”文件夹。[Mac 版指南（英文）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
 
 <picture>
@@ -52,8 +52,8 @@
 
 Folder Splitter 在应用内按相关性排序。Everything 搜索 EFU 文件列表，计时包括通过 IPC 将按名称排序的结果传回测试程序的时间。两者均不计建立索引和绘制界面的时间。 [测试方法与补充结果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#performance)
 
-## Windows 0.9.0 的变化
+## Windows 0.9.1 的变化
 
-按名称和路径搜索的速度更快了。调整窗格大小时，应用减少了文件列表的重绘次数。预览照片时，缩略图会在后台加载。
+选中或打开压缩文件后，可在当前窗格中点击 **全部解压缩** 并选择保存位置。原来的蓝色文件夹图标也已恢复。
 
-[快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.0) · [MIT 许可证](LICENSE)
+[快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.1) · [MIT 许可证](LICENSE)
