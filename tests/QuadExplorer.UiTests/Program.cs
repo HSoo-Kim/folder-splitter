@@ -230,6 +230,12 @@ internal static partial class Program
                 Console.WriteLine($"CONVENIENCE_RESULT checks={checks} failures={failures}");
                 return failures == 0 ? 0 : 1;
             }
+            if (args is ["--extract"])
+            {
+                RunExtractScenario(root);
+                Console.WriteLine($"EXTRACT_RESULT checks={checks} failures={failures}");
+                return failures == 0 ? 0 : 1;
+            }
             if (args is ["--explorer-parity"])
             {
                 RunExplorerParityScenario(root);
@@ -505,6 +511,7 @@ internal static partial class Program
             RunCustomColorsScenario(root);
             RunBreadcrumbDpiScenario(root, null);
             RunExplorerParityScenario(root);
+            RunExtractScenario(root);
             RunResizeMetric(root);
         }
         catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }

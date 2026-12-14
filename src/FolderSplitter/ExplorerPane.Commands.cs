@@ -1,7 +1,7 @@
 namespace QuadExplorer;
 
-// File Explorer's command bar for this pane: new folder, clipboard, rename, delete, sort, view, a quick filter
-// and a comparison with the other pane. Each button runs the Shell's own command on the active tab.
+// File Explorer's command bar for this pane. Archive actions follow the active tab's selection
+// or the archive being browsed, even when another application owns the default Open verb.
 public sealed partial class ExplorerPane
 {
     private readonly ToolStrip commands = Theme.Strip(outlineItems: true);
@@ -14,6 +14,11 @@ public sealed partial class ExplorerPane
     private readonly System.Windows.Forms.Timer filterTimer = new() { Interval = 250 };
     private ToolStripDropDownButton sortMenu = null!, viewMenu = null!;
     private ToolStripButton compare = null!;
+    private readonly ExtractButton extract = new()
+    {
+        AutoSize = false, AutoToolTip = false, Available = false, Overflow = ToolStripItemOverflow.Never
+    };
+    private string? archivePath;
     private bool showVerticalSeparators, comfortableRows = true, highlightSortedColumn;
     private bool commandBarVisible = true;
     internal event Action<bool, bool, bool>? DetailsAppearanceRequested;
@@ -52,6 +57,14 @@ public sealed partial class ExplorerPane
         commands.Items.Add(new ToolStripSeparator());
         sortMenu = AddMenu("\uE8CB", "Sort", BuildSortMenu);
         viewMenu = AddMenu("\uE890", "View", BuildViewMenu);
+        extract.AccessibleName = $"Pane {PaneNumber} Extract all";
+        extract.Click += (_, _) => ExtractAll();
+        commands.Items.Add(extract);
+        commandTips.Add(() =>
+        {
+            extract.ToolTipText = extract.Text = text.T("Extract all");
+            if (extract.Available) FitFilter();
+        });
         compare = new ToolStripButton("\uE8AB") { Font = new Font(Theme.IconFont, 10), Alignment = ToolStripItemAlignment.Right, AccessibleName = $"Pane {PaneNumber} Compare", Overflow = ToolStripItemOverflow.Never };
         compare.Click += (_, _) => CompareRequested?.Invoke(this, EventArgs.Empty);
         languageBindings.Add(() => compare.ToolTipText = text.T("Compare with the other pane"));
@@ -273,17 +286,82 @@ public sealed partial class ExplorerPane
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string FilterBoxText { get => filter.Text; set => filter.Text = value; }
 
-    private void UpdateCommands()
+    private void UpdateCommands(bool locationChanged = false)
     {
         var view = ActiveView;
-        bool selected = view is not null && view.SelectionCount > 0;
-        foreach (var item in selectionCommands) item.Enabled = selected;
+        int count = view?.SelectionCount ?? 0;
+        foreach (var item in selectionCommands) item.Enabled = count > 0;
         foreach (ToolStripItem item in commands.Items)
             if (!selectionCommands.Contains(item) && item != undoClose && item != redoClose)
                 item.Enabled = view is not null || item == compare || item == viewMenu;
+        if (locationChanged || (count != 1 && archivePath is not null && !BrowsingArchive(CurrentPath, archivePath)))
+            SetExtractSource(null);
+        ScheduleSelectionSummary();
         filterTimer.Stop();
         string active = view?.FilterText ?? "";
         if (filter.Text.Trim() != active) filter.Text = active;
+    }
+
+    private void SetExtractSource(string? source)
+    {
+        archivePath = source;
+        if (extract.Available == (source is not null)) return;
+        extract.Available = source is not null;
+        FitFilter();
+    }
+
+    private static bool BrowsingArchive(string location, string archive) =>
+        location.Equals(archive, StringComparison.OrdinalIgnoreCase)
+        || location.StartsWith(archive + "\\", StringComparison.OrdinalIgnoreCase);
+
+    private void ExtractAll()
+    {
+        if (ActiveView is not { } view || archivePath is not { } archive) return;
+        string location = view.LocationPath;
+        // Recheck the selection in case it changed during the summary debounce.
+        if (!BrowsingArchive(location, archive))
+        {
+            var (path, count) = view.SelectionInfo();
+            if (count != 1 || !archive.Equals(path, StringComparison.OrdinalIgnoreCase)) return;
+        }
+        using var dialog = new ExtractDialog(archive, text);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        string destination = dialog.Destination;
+        bool showFiles = dialog.ShowFiles;
+        SetLocalizedStatus("Extracting {0}...", Path.GetFileName(archive));
+        FileOperations.StartExtract(archive, destination, FindForm()?.Handle ?? Handle, (done, error) =>
+        {
+            FileOperations.PostCompletion(this, () =>
+            {
+                if (error is InvalidDataException) SetLocalizedStatus("This archive is empty or Windows cannot read it.");
+                else if (error is not null) SetLocalizedStatus("Could not extract: {0}", error.Message);
+                else if (!done) SetLocalizedStatus("Extraction cancelled.");
+                else if (showFiles && view == ActiveView && location == view.LocationPath) view.Navigate(destination);
+                else SetLocalizedStatus("Extracted to {0}", destination);
+            });
+        });
+    }
+
+    private sealed class ExtractButton : ToolStripButton
+    {
+        internal void Fit(int room, int iconWidth, int height)
+        {
+            int labelWidth = TextRenderer.MeasureText(Text, Font).Width;
+            bool wide = room >= iconWidth + labelWidth;
+            TextAlign = ContentAlignment.MiddleRight;
+            DisplayStyle = wide ? ToolStripItemDisplayStyle.Text : ToolStripItemDisplayStyle.None;
+            Padding = wide ? new Padding(iconWidth, 0, 0, 0) : Padding.Empty;
+            Size = new Size(iconWidth + (wide ? labelWidth : 0), height);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var glyph = new Font(Theme.IconFont, 10);
+            var bounds = new Rectangle(0, 0, Padding.Left > 0 ? Padding.Left : Width, Height);
+            TextRenderer.DrawText(e.Graphics, "\uF012", glyph, bounds, Enabled ? Theme.Text : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
     }
 
     private void SetFilterCue()
@@ -298,8 +376,14 @@ public sealed partial class ExplorerPane
         filter.Margin = new Padding(Scaled(30), Scaled(6), Scaled(12), Scaled(5)); // room for the magnifier and rounded edge
         int used = commands.Padding.Horizontal + 8;
         foreach (ToolStripItem item in commands.Items)
-            if (item != filter && item.Available) used += item.Width + item.Margin.Horizontal;
+            if (item != filter && item != extract && item.Available) used += item.Width + item.Margin.Horizontal;
         int room = commands.DisplayRectangle.Width - used - filter.Margin.Horizontal;
+        if (extract.Available)
+        {
+            room -= extract.Margin.Horizontal;
+            extract.Fit(room - Scaled(100), Scaled(26), Scaled(28));
+            room -= extract.Width;
+        }
         filter.Visible = room >= 70;
         if (filter.Visible) filter.Width = Math.Min(220, room);
         // Width changes can reveal the filter while the strip is already laying out. Finish its new

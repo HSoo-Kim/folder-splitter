@@ -593,7 +593,6 @@ public sealed partial class ExplorerPane : UserControl
         {
             if (host != ActiveView) return;
             SelectionChanged?.Invoke(this, EventArgs.Empty);
-            ScheduleSelectionSummary();
             UpdateCommands();
         };
         host.Navigated += (_, _) =>
@@ -607,7 +606,7 @@ public sealed partial class ExplorerPane : UserControl
         };
         host.NavigationError += (_, message) => SetLocalizedStatus(() => host.ErrorStatus ?? message);
         host.FilterChanged += (_, _) => { if (host == ActiveView) UpdateCommands(); };
-        host.Navigated += (_, _) => { if (host == ActiveView) UpdateCommands(); };
+        host.Navigated += (_, _) => { if (host == ActiveView) UpdateCommands(locationChanged: true); };
         // A folder the user opens counts as a visit. The folder a restored tab starts on does not, even if it never loads.
         string? lastVisit = countVisit ? null : FolderVisits.NormalizePath(host.LocationPath);
         host.Navigated += (_, _) =>
@@ -676,7 +675,7 @@ public sealed partial class ExplorerPane : UserControl
         UpdateStatus();
         LayoutTabs();
         ShowBreadcrumb();
-        UpdateCommands();
+        UpdateCommands(locationChanged: true);
         if (focus)
         {
             Activated?.Invoke(this, EventArgs.Empty);
@@ -1210,6 +1209,8 @@ public sealed partial class ExplorerPane : UserControl
         tabMenu.Items.Add(text.T("Open this folder in the other pane    Ctrl+Alt+O"), null, (_, _) => OpenInOtherPaneRequested?.Invoke(this)).Enabled = ActiveView is not null;
         tabMenu.Items.Add(new ToolStripSeparator());
         tabMenu.Items.Add(text.T("New folder"), null, (_, _) => ActiveView?.InvokeBackgroundVerb("NewFolder")).Enabled = ActiveView is not null;
+        if (archivePath is not null)
+            tabMenu.Items.Add(text.T("Extract all"), null, (_, _) => ExtractAll()).AccessibleName = "Extract all";
         tabMenu.Items.Add(text.T("Filter this folder"), null, (_, _) => FocusFolderFilter()).Enabled = ActiveView is not null;
         tabMenu.Items.Add(text.T("Compare with the other pane"), null, (_, _) => CompareRequested?.Invoke(this, EventArgs.Empty));
         var sort = new ToolStripMenuItem(text.T("Sort")) { Enabled = ActiveView is not null };
@@ -1497,6 +1498,7 @@ public sealed partial class ExplorerPane : UserControl
 
     private void ScheduleSelectionSummary()
     {
+        selectionGeneration++;
         selectionTimer.Stop();
         selectionTimer.Start();
     }
@@ -1506,26 +1508,26 @@ public sealed partial class ExplorerPane : UserControl
     {
         int generation = ++selectionGeneration;
         var view = ActiveView;
+        string location = view?.LocationPath ?? "";
         var (paths, count) = view?.SelectedPaths(5000) ?? ([], 0);
-        if (count == 0)
+        long bytes = 0;
+        string? archive = null;
+        if (count > 0 || location.Contains('.'))
         {
-            selectionSummary = null;
-            RenderItemCount();
-            SelectionSummaryChanged?.Invoke(this, EventArgs.Empty);
-            return;
-        }
-        long bytes = await Task.Run(() =>
-        {
-            long total = 0;
-            foreach (string path in paths)
+            (bytes, archive) = await Task.Run(() =>
             {
-                try { var file = new FileInfo(path); if (file.Exists) total += file.Length; }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-            }
-            return total;
-        });
+                long total = 0;
+                foreach (string path in paths)
+                {
+                    try { var file = new FileInfo(path); if (file.Exists) total += file.Length; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+                }
+                return (total, ArchiveFile.Find(location, count == 1 && paths.Count == 1 ? paths[0] : null));
+            });
+        }
         if (generation != selectionGeneration || IsDisposed || view != ActiveView) return;
-        selectionSummary = bytes > 0 ? text.T("{0} selected · {1}", count, FormatSize(bytes)) : text.T("{0} selected", count);
+        SetExtractSource(archive);
+        selectionSummary = count == 0 ? null : bytes > 0 ? text.T("{0} selected · {1}", count, FormatSize(bytes)) : text.T("{0} selected", count);
         RenderItemCount();
         SelectionSummaryChanged?.Invoke(this, EventArgs.Empty);
     }

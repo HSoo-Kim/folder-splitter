@@ -80,6 +80,7 @@ In a separate 900-request run with Folder Splitter alone, the median was **4.42 
 `Ctrl+click` files in several visible panes or windows and drag one to take them together. **Renaming or deleting a file in Recent items affects the original.** Windows handles replacements and name conflicts.
 
 - **Compare folders.** Open two folders and click `⇄`. Review and select items present on one side only, newer files or files of different sizes. Compare and copy operations use the previously active pane, falling back to the lowest-numbered other visible pane.
+- **Extract all (preview).** Select a ZIP file or browse inside it, click `Extract all`, and choose a destination. The extracted folder opens in the same tab unless you clear `Show extracted files when complete`. The command also appears in `Pane options` and works with other archive formats that Windows supports, including 7z, RAR and TAR.
 - **Rename a batch.** Select two or more items and choose `Rename`. Replace text or use a regular expression, add sequence numbers with `{n}` and review the new names before applying them.
 - **Preview a file.** Press `Alt+P` and select a photo or PDF. Scroll over a PDF to turn pages. `Pin` keeps one file visible. `New window` opens a separate preview, up to eight per main window. Office and other formats depend on installed Windows preview handlers. Use `View → Details pane` for file properties.
 
