@@ -8,7 +8,7 @@ View **up to four folders** side by side, each with its own tabs. Type part of a
 
 | Download | Requirements | First launch |
 | --- | --- | --- |
-| **[Windows 0.9.2 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.2/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
+| **[Windows 0.9.3 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.3/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 or later, Apple silicon or Intel | Unzip and move the app to Applications. [Mac guide](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
 
 <picture>
@@ -52,8 +52,8 @@ We ran 30 queries against the same 2,418,216 files and folders on one Windows x6
 
 Folder Splitter ranked results in the app. Everything searched an EFU file list and returned results by name over IPC. These times exclude indexing and screen rendering. [Test method and additional results](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#performance)
 
-## What's new in Windows 0.9.2
+## What's new in Windows 0.9.3
 
-The Korean label for the archive command is now **압축 풀기**.
+Regular tabs in each pane now share the same width. Opening a folder with a longer or shorter name keeps neighboring tabs in place.
 
-[Shortcuts](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#shortcuts) · [Settings and backups](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#settings) · [Build from source](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#build) · [Release notes (Korean)](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.2) · [MIT license](LICENSE)
+[Shortcuts](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#shortcuts) · [Settings and backups](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#settings) · [Build from source](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#build) · [Release notes (Korean)](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.3) · [MIT license](LICENSE)

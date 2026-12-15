@@ -1,4 +1,4 @@
-# Folder Splitter 0.9.2 Windows 사용 가이드
+# Folder Splitter 0.9.3 Windows 사용 가이드
 
 [← 소개와 다운로드](../README.ko.md) · [English](GUIDE.md) · **한국어** · [日本語](GUIDE.ja.md) · [简体中文](GUIDE.zh-CN.md)
 
