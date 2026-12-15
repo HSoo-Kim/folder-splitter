@@ -272,9 +272,10 @@ internal static partial class Program
 
     private static async Task TgNamedPins(MainForm form, ExplorerPane pane, string[] paths)
     {
-        // The natural-width checks need an ample strip: the default 220-DIP sidebar takes 275 px at 125%.
+        // Give the named pins and group room to show full labels.
         form.SetSidebarVisible(false);
         string[] named = paths.Take(6).ToArray();
+        named[^1] = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(named[0])!, "A")).FullName;
         pane.ReplaceTabs(new PaneState { Tabs = named.ToList(), PinnedCount = 2 });
         var pins = pane.Tabs.Take(2).ToArray();
         var group = pane.CreateGroup(pane.Tabs[2])!;
@@ -306,10 +307,8 @@ internal static partial class Program
                 TgPinPixels(image, button, mode);
             }
             Check(pane.Tabs.Skip(2).All(tab => tab.Button.Text == tab.Button.Title && !tab.Button.CloseBounds.IsEmpty
-                && tab.Button.Height == pins[0].Button.Height && tab.Button.Width == Math.Clamp(
-                    TextRenderer.MeasureText(tab.Button.Title, pane.TabStrip.Font).Width + (int)Math.Round(70 * pane.TabStrip.DeviceDpi / 96d),
-                    (int)Math.Round(110 * pane.TabStrip.DeviceDpi / 96d), (int)Math.Round(240 * pane.TabStrip.DeviceDpi / 96d))),
-                mode + " ordinary tabs retain their full names, natural widths, close targets and row height beside named pins");
+                && tab.Button.Height == pins[0].Button.Height && tab.Button.Width == pane.Tabs[2].Button.Width),
+                mode + " grouped and ungrouped tabs share a width, full labels, close targets and row height beside pins");
             TgSave(image, Path.Combine(TgPolishOutput(), "named-pins-" + mode + ".png"));
         }
         form.SetColorTheme("light");

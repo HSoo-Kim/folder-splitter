@@ -45,7 +45,7 @@ public sealed partial class ExplorerPane
             else
             {
                 items.Add(tab.Button);
-                natural.Add(Math.Clamp(TextWidth(tab.Button.Title) + chrome, Scaled(110), Scaled(240)));
+                natural.Add(Scaled(MaxTabWidth));
                 minimum.Add(floor);
             }
             previous = tab.Group;

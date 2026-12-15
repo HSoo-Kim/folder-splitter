@@ -27,10 +27,24 @@ internal static partial class Program
 
                 Check(pane.TabButtons[0].Width > Scaled(240) && pane.TabButtons[0].Width <= Scaled(320),
                     "a lone tab with a long name grows past the normal maximum");
-                pane.AddTab(shortFolder);
+                pane.AddTab(shortFolder, select: false);
                 Check(pane.TabButtons[0].Width <= Scaled(240) && pane.TabButtons[0].Text!.EndsWith('\u2026'),
                     "with more tabs a long name returns to the normal maximum with an ellipsis");
-                Check(pane.TabButtons[1].Width >= Scaled(110), "a short name keeps a readable minimum width");
+                Check(pane.TabButtons[0].Width == pane.TabButtons[1].Width && pane.TabButtons[1].Text == "A",
+                    "long and short folder names use equal tab widths");
+                var before = pane.TabButtons.Select(button => button.Bounds).ToArray();
+                var navigation = NavigationSignal(pane.ActiveView!);
+                pane.Navigate(shortFolder);
+                await navigation.WaitAsync(TimeSpan.FromSeconds(20));
+                Check(pane.TabButtons[0].Text == "A" && before.SequenceEqual(pane.TabButtons.Select(button => button.Bounds)),
+                    "navigating to a shorter name leaves every tab in place");
+                navigation = NavigationSignal(pane.ActiveView!);
+                pane.Navigate(longFolder);
+                await navigation.WaitAsync(TimeSpan.FromSeconds(20));
+                Check(pane.TabButtons[0].ToolTipText!.StartsWith(longFolder, StringComparison.OrdinalIgnoreCase)
+                    && before.SequenceEqual(pane.TabButtons.Select(button => button.Bounds)),
+                    "returning to a long name preserves tab positions and exposes the full path");
+                pane.SelectTab(1);
                 var closeTab = pane.TabButtons[1];
                 Check(closeTab.CloseBounds.Width == Scaled(28) && closeTab.Padding.Right == Scaled(28),
                     "tab close target and reserved title space scale together");
@@ -97,7 +111,8 @@ internal static partial class Program
                 var shown = pane.TabButtons.Where(button => button.Available).ToList();
                 Check(pane.TabList.Available && shown.Count < pane.TabButtons.Count,
                     "tabs that cannot fit move to the tab list button");
-                Check(shown.All(button => button.Width >= Scaled(90)), "visible tabs shrink no further than the floor");
+                Check(shown[0].Width >= Scaled(90) && shown.All(button => button.Width == shown[0].Width),
+                    "overflow keeps all visible tabs equally wide and above the minimum");
                 Check(plus.Available && shown.All(button => button.Bounds.Right <= plus.Bounds.Left)
                     && pane.TabList.Bounds.Right <= strip.ClientSize.Width,
                     "the new tab and tab list buttons stay inside the tab row");

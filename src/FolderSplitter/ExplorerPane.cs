@@ -941,9 +941,10 @@ public sealed partial class ExplorerPane : UserControl
     internal void SetCanClose(bool enabled) => closePane.Enabled = enabled;
     internal IReadOnlyList<FolderTabButton> TabButtons => tabs.Select(tab => tab.Button).ToList();
 
-    // Tabs fit their names between a readable minimum and a maximum (wider when alone). When the
-    // row is full every tab shrinks evenly to a floor; past that, a window of tabs containing the
-    // selected one is shown and the rest stay reachable from the tab list button.
+    private const int MaxTabWidth = 240;
+
+    // Folder navigation changes the label, never the space reserved for a tab.
+    // Below the minimum width, show a window of tabs containing the selection.
     private void LayoutTabs()
     {
         if (layingOutTabs) return;
@@ -965,36 +966,15 @@ public sealed partial class ExplorerPane : UserControl
             int rowHeight = Math.Max(TextRenderer.MeasureText("가Ag", tabStrip.Font).Height, Scaled(16)) + Scaled(8);
             newTab.Size = new Size(Scaled(30), rowHeight);
             closePane.Size = new Size(Scaled(30), rowHeight);
-            Span<int> natural = stackalloc int[count]; // at most 32 tabs per pane
-            int minWidth = Scaled(110), maxWidth = Scaled(count == 1 ? 320 : 240);
-            int total = margin * count;
-            for (int i = 0; i < count; i++)
-            {
-                natural[i] = Math.Clamp(TextWidth(tabs[i].Button.Title) + chrome, minWidth, maxWidth);
-                total += natural[i];
-            }
             int available = Math.Max(0, tabStrip.ClientSize.Width - tabStrip.Padding.Horizontal
                 - newTab.Width - newTab.Margin.Horizontal - closePane.Width - closePane.Margin.Horizontal - Scaled(6));
-            int widthLimit = maxWidth;
             int shown = count;
-            if (total > available)
+            if (count * (floor + margin) > available)
             {
-                int low = 0, high = maxWidth;
-                while (low < high)
-                {
-                    int middle = (low + high + 1) / 2, used = margin * count;
-                    foreach (int width in natural) used += Math.Min(width, middle);
-                    if (used <= available) low = middle;
-                    else high = middle - 1;
-                }
-                if (low >= floor) widthLimit = low;
-                else
-                {
-                    int room = Math.Max(0, available - Scaled(34));
-                    shown = Math.Clamp(room / (floor + margin), 1, count);
-                    widthLimit = Math.Max(floor, room / shown - margin);
-                }
+                available = Math.Max(0, available - Scaled(34));
+                shown = Math.Clamp(available / (floor + margin), 1, count);
             }
+            int width = shown == 0 ? 0 : Math.Clamp(available / shown - margin, floor, Scaled(count == 1 ? 320 : MaxTabWidth));
             int first = Math.Clamp(firstVisibleTab, 0, Math.Max(0, count - shown));
             if (selectedIndex >= 0 && selectedIndex < first) first = selectedIndex;
             else if (selectedIndex >= first + shown) first = selectedIndex - shown + 1;
@@ -1002,7 +982,6 @@ public sealed partial class ExplorerPane : UserControl
             for (int i = 0; i < count; i++)
             {
                 var button = tabs[i].Button;
-                int width = Math.Min(natural[i], widthLimit);
                 button.Padding = new Padding(0, 0, button.CloseWidth, 0);
                 button.Size = new Size(width, rowHeight);
                 button.Text = FitTitle(button.Title, width - chrome);
