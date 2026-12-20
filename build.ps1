@@ -49,8 +49,8 @@ if ($UiTests) {
 }
 if ($Publish) {
     Run-Dotnet publish "$root/src/FolderSplitter/FolderSplitter.csproj" -c Release -r win-x64 `
-        --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:DebugType=None -p:DebugSymbols=false -o "$root/artifacts/FolderSplitter"
+        --self-contained true '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' `
+        '-p:DebugType=None' '-p:DebugSymbols=false' -o "$root/artifacts/FolderSplitter"
     Compress-Archive -Path "$root/artifacts/FolderSplitter/FolderSplitter.exe", "$root/README.md", `
         "$root/README.ko.md", "$root/README.zh-CN.md", "$root/README.ja.md", "$root/LICENSE" `
         -DestinationPath "$root/artifacts/folder-splitter-win-x64.zip" -Force
