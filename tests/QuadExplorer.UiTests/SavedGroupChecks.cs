@@ -55,7 +55,7 @@ internal static partial class Program
                     && context.Windows.All(window => SavedGroupList(window).Visible && SavedGroupList(window).Items.Count == 1),
                     "saved-group saving creates one stable app-wide entry and refreshes both sidebars");
                 var manageFavorites = Descendants(first).OfType<Button>().Single(button => button.AccessibleName == "Manage favorites");
-                Check(SavedGroupList(first).Parent!.Top >= manageFavorites.Bottom,
+                Check(SavedGroupList(first).Parent!.PointToScreen(Point.Empty).Y >= manageFavorites.PointToScreen(new Point(0, manageFavorites.Height)).Y,
                     "saved-group section follows the complete Favorites section including its management controls");
                 var header = Descendants(first).OfType<Button>().Single(button => button.AccessibleName == "Saved groups");
                 header.PerformClick();

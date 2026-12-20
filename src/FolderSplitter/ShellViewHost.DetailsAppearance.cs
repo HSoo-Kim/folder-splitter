@@ -20,6 +20,155 @@ public sealed partial class ShellViewHost
     private nint textFont;
     private bool rowCalibrated;
     private int sortedColumn = -1;
+    private bool serverComparison, manualWidth;
+    private int preferredNameWidth, fittedNameWidth;
+    private int[]? comparisonWidths;
+    private PropertyKey[]? originalColumns;
+    private bool checkedColumns;
+    private bool settingColumns;
+
+    internal void SetServerComparison(bool enabled)
+    {
+        if (enabled == serverComparison) return;
+        serverComparison = enabled;
+        if (detailsList is { Handle: not 0 } watcher) FitComparisonColumns(watcher.Handle);
+    }
+
+    // Shell supplies values by property, not native header index. Change the standard
+    // view through IColumnManager and restore it before leaving this folder or split.
+    private void FitComparisonColumns(nint list)
+    {
+        if (settingColumns) return;
+        settingColumns = true;
+        try
+        {
+            if (!serverComparison || !navigationReady || SendMessage(list, 0x108F, 0, 0) != 1)
+            {
+                RestoreComparisonColumns(list);
+                return;
+            }
+            if (manualWidth) return;
+            DetailsNative.GetClientRect(list, out var client);
+            int width = client.Right - 4 * DeviceDpi / 96;
+            if (width <= 0) return;
+            if (!checkedColumns && view is IColumnManager columns && !showingRecent)
+            {
+                CompareDefaultColumns(list, columns);
+                if (comparisonWidths != null)
+                {
+                    // The Shell reapplies persisted widths as it finishes SetColumns.
+                    // Fit again once the replacement header has settled, not on every paint.
+                    BeginInvoke(() =>
+                    {
+                        if (serverComparison && detailsList?.Handle == list && !IsDisposed) FitComparisonColumns(list);
+                    });
+                }
+            }
+            if (comparisonWidths == null) { FitNameColumn(list); return; }
+            if (SendMessage(SendMessage(list, 0x101F, 0, 0), 0x1200, 0, 0) != 3) return;
+            var (_, size, modified) = ComparisonWidths(width, DeviceDpi);
+            SetWidth(list, 2, modified);
+            if (SendMessage(list, 0x101D, 1, 0) != size)
+            {
+                // LVM_SETCOLUMNW uses logical units in the Shell view. The ordinary
+                // LVM_SETCOLUMNWIDTH, like the measured client rectangle, uses pixels.
+                var column = new DetailsNative.ListColumn { Mask = 0x40, MinWidth = 52 };
+                DetailsNative.SetColumn(list, 0x1060, 1, ref column); // LVM_SETCOLUMNW, LVCF_MINWIDTH
+                SetWidth(list, 1, size);
+            }
+            int actual = (int)SendMessage(list, 0x101D, 1, 0);
+            SetWidth(list, 0, Math.Max(90 * DeviceDpi / 96, width - actual - modified));
+        }
+        finally { settingColumns = false; }
+    }
+
+    internal static (int Name, int Size, int Modified) ComparisonWidths(int width, int dpi)
+    {
+        int size = Math.Clamp(width / 6, 52 * dpi / 96, 80 * dpi / 96);
+        int modified = Math.Clamp(width - size - 142 * dpi / 96, 128 * dpi / 96, 150 * dpi / 96);
+        return (Math.Max(90 * dpi / 96, width - size - modified), size, modified);
+    }
+
+    private void CompareDefaultColumns(nint list, IColumnManager columns)
+    {
+        nint header = SendMessage(list, 0x101F, 0, 0);
+        int count = (int)SendMessage(header, 0x1200, 0, 0);
+        if (count == 0) return;
+        checkedColumns = true;
+        if (count != 4) return;
+        for (int i = 0; i < 4; i++)
+            if (SendMessage(header, 0x120F, i, 0) != i) return;
+        var keys = new PropertyKey[4];
+        if (columns.GetColumns(2, keys, 4) < 0) return; // CM_ENUM_VISIBLE
+        Guid storage = new("B725F130-47EF-101A-A5F1-02608C9EEBAC");
+        if (keys.Any(key => key.FormatId != storage) || keys is not
+            [{ PropertyId: 10 }, { PropertyId: 14 }, { PropertyId: 4 }, { PropertyId: 12 }]) return;
+        var widths = new int[4];
+        for (int i = 0; i < 4; i++) widths[i] = (int)SendMessage(list, 0x101D, i, 0);
+        if (fittedNameWidth > 0) widths[0] = preferredNameWidth;
+        if (columns.SetColumns([keys[0], keys[3], keys[1]], 3) < 0) return;
+        originalColumns = keys;
+        comparisonWidths = widths;
+        fittedNameWidth = 0;
+    }
+
+    [ComImport, Guid("D8EC27BB-3F3B-4042-B10A-4ACFD924D453"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IColumnManager
+    {
+        [PreserveSig] int SetColumnInfo(ref PropertyKey key, nint info);
+        [PreserveSig] int GetColumnInfo(ref PropertyKey key, nint info);
+        [PreserveSig] int GetColumnCount(uint flags, out uint count);
+        [PreserveSig] int GetColumns(uint flags, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] PropertyKey[] keys, uint count);
+        [PreserveSig] int SetColumns([In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] PropertyKey[] keys, uint count);
+    }
+
+    private static void SetWidth(nint list, int index, int width)
+    {
+        if (SendMessage(list, 0x101D, index, 0) != width) SendMessage(list, 0x101E, index, width);
+    }
+
+    private void RestoreComparisonColumns(nint list)
+    {
+        checkedColumns = false;
+        if (comparisonWidths is { } widths && originalColumns is { } keys && view is IColumnManager columns)
+        {
+            comparisonWidths = null;
+            originalColumns = null;
+            // Respect column additions/removals or a manual reorder while comparing.
+            var current = new PropertyKey[3];
+            if (columns.GetColumnCount(2, out uint count) < 0 || count != 3 || columns.GetColumns(2, current, 3) < 0 ||
+                !current[0].Equals(keys[0]) || !current[1].Equals(keys[3]) || !current[2].Equals(keys[1])) return;
+            if (columns.SetColumns(keys, 4) < 0) return;
+            for (int i = 0; i < widths.Length; i++) SetWidth(list, i, widths[i]);
+        }
+        else if (!manualWidth && fittedNameWidth != 0 && SendMessage(list, 0x101D, 0, 0) == fittedNameWidth)
+            SendMessage(list, 0x101E, 0, preferredNameWidth);
+        preferredNameWidth = fittedNameWidth = 0;
+    }
+
+    private void FitNameColumn(nint list)
+    {
+        int name = (int)SendMessage(list, 0x101D, 0, 0); // LVM_GETCOLUMNWIDTH
+        int next = (int)SendMessage(list, 0x101D, 1, 0);
+        if (name <= 0 || next <= 0) return;
+        // The Shell can restore a saved width after the initial fit, especially on a DPI change.
+        // Only a divider gesture is a manual override (see the header notifications below).
+        if (fittedNameWidth == 0 || name != fittedNameWidth) preferredNameWidth = name;
+        DetailsNative.GetClientRect(list, out var client);
+        if (client.Right <= 0) return;
+        int minimum = 116 * DeviceDpi / 96;
+        int room = client.Right - next - 4;
+        if (serverComparison && room > preferredNameWidth)
+        {
+            int third = (int)SendMessage(list, 0x101D, 2, 0);
+            // Avoid an unreadable sliver of Type when all three columns fit by shrinking Name.
+            if (third > 0 && room - third >= minimum) room -= third;
+        }
+        int desired = serverComparison ? Math.Min(preferredNameWidth, Math.Max(minimum, room)) : preferredNameWidth;
+        if (name == desired) return;
+        fittedNameWidth = desired == preferredNameWidth ? 0 : desired;
+        SendMessage(list, 0x101E, 0, desired); // LVM_SETCOLUMNWIDTH
+    }
 
     public void SetDetailsAppearance(bool showVerticalSeparators, bool comfortableRows, bool highlightSortedColumn = false)
     {
@@ -73,6 +222,7 @@ public sealed partial class ShellViewHost
                 detailsAppearanceAfterEdit = true;
                 return;
             }
+            FitComparisonColumns(list);
             if (resizing)
             {
                 // Setting the list style also refreshes horizontal overflow for short lists.
@@ -89,11 +239,7 @@ public sealed partial class ShellViewHost
                 DetailsNative.ShowWindow(header, 0); // SW_HIDE
             // Both Explorer and ItemsView draw body separators. Disable body visual styles only
             // when requested; native list colors and the independently themed header remain intact.
-            DetailsNative.SetWindowTheme(list, showVerticalSeparators
-                ? Theme.IsDark ? "DarkMode_ItemsView" : "ItemsView" : "", showVerticalSeparators ? null : "");
-            if (!showVerticalSeparators) SendMessage(list, 0x1036, 1, 0); // clear LVS_EX_GRIDLINES only
-            if (header != 0)
-                DetailsNative.SetWindowTheme(header, Theme.IsDark ? "DarkMode_ItemsView" : "ItemsView", null);
+            ApplyDetailsLines(list, header, showVerticalSeparators);
             // SetWindowTheme may reset the Shell's sorted-column brush. Restore its persistent colors
             // after applying the body class, rather than relying on the class's default sort highlight.
             if (view is IVisualProperties visual)
@@ -130,6 +276,14 @@ public sealed partial class ShellViewHost
             detailsAppearanceQueued = false;
             ApplyDetailsAppearance();
         });
+    }
+
+    internal static void ApplyDetailsLines(nint list, nint header, bool separators)
+    {
+        string theme = Theme.IsDark ? "DarkMode_ItemsView" : "ItemsView";
+        DetailsNative.SetWindowTheme(list, separators ? theme : "", separators ? null : "");
+        if (!separators) SendMessage(list, 0x1036, 1, 0); // clear LVS_EX_GRIDLINES only
+        if (header != 0) DetailsNative.SetWindowTheme(header, theme, null);
     }
 
     private void ApplyRowSpacing(nint list, nint header)
@@ -201,6 +355,17 @@ public sealed partial class ShellViewHost
     private void ReleaseDetailsAppearance()
     {
         ReleaseOpenInTabMouseGesture();
+        if (detailsList is { Handle: not 0 } list)
+        {
+            settingColumns = true;
+            try { RestoreComparisonColumns(list.Handle); }
+            finally { settingColumns = false; }
+        }
+        comparisonWidths = null;
+        originalColumns = null;
+        checkedColumns = false;
+        preferredNameWidth = fittedNameWidth = 0;
+        manualWidth = false;
         foreach (var watcher in detailsWindows)
             if (watcher.Handle != 0) watcher.ReleaseHandle();
         detailsWindows.Clear();
@@ -237,6 +402,18 @@ public sealed partial class ShellViewHost
                 return;
             }
             bool external = !owner.applyingDetailsAppearance;
+            if (external && kind == DetailsWindowKind.List && message.Msg == 0x004E && message.LParam != 0
+                && Marshal.ReadIntPtr(message.LParam) == owner.detailsHeader?.Handle
+                && Marshal.ReadInt32(message.LParam, 2 * IntPtr.Size) is -307 or -327 or -305 or -325) // HDN_ENDTRACK / HDN_DIVIDERDBLCLICK
+            {
+                int index = Marshal.ReadInt32(message.LParam, 3 * IntPtr.Size);
+                if (owner.comparisonWidths is { } widths && (uint)index < 3)
+                {
+                    widths[index switch { 1 => 3, 2 => 1, _ => 0 }] = (int)SendMessage(Handle, 0x101D, index, 0);
+                    owner.manualWidth = true;
+                }
+                else if (index == 0) owner.manualWidth = true;
+            }
             if (kind == DetailsWindowKind.List && message.Msg == 0x108C)
                 message.WParam = -1; // sorting still updates header flags and row order
             bool nativeDrag = kind == DetailsWindowKind.List && message.Msg is 0x00A1 or 0x00A3;
@@ -259,10 +436,12 @@ public sealed partial class ShellViewHost
             if (message.Msg == 0x004E && message.LParam != 0 && kind == DetailsWindowKind.List
                 && Marshal.ReadIntPtr(message.LParam) == owner.detailsHeader?.Handle
                 && Marshal.ReadInt32(message.LParam, 2 * IntPtr.Size) == -12)
-                DrawHeader(ref message);
+                DrawDetailsHeader(ref message, owner.detailsHeader!.Handle, owner.textFont);
             if (kind == DetailsWindowKind.Container && message.Msg == 0x004E && message.LParam != 0)
                 DrawWithTextFont(ref message);
             if (!external) return;
+            if (kind == DetailsWindowKind.List && message.Msg == 0x0005 && owner.serverComparison) // WM_SIZE, after the Shell
+                owner.FitComparisonColumns(Handle);
             if (message.Msg == 0x031A && kind != DetailsWindowKind.Container) // WM_THEMECHANGED
                 owner.ApplyDetailsAppearance();
             // Mouse parent notifications do not change appearance. Recalibrating row fonts
@@ -354,14 +533,21 @@ public sealed partial class ShellViewHost
                 }
                 message.Result |= 0x20; // CDRF_NOTIFYITEMDRAW
             }
-            else if (stage is 0x10001 or 0x30001) // CDDS_ITEMPREPAINT, with CDDS_SUBITEM
+            else DrawRow(ref message, list, draw, owner.rowFont != 0 ? owner.textFont : 0, owner.sortedColumn, owner.serverComparison);
+        }
+
+        internal static void DrawRow(ref Message message, nint list, DetailsNative.ListCustomDraw draw, nint font, int sortedColumn, bool compare)
+        {
+            uint stage = draw.Draw.Stage;
+            nint dc = draw.Draw.Dc;
+            if (stage is 0x10001 or 0x30001) // CDDS_ITEMPREPAINT, with CDDS_SUBITEM
             {
-                if (owner.rowFont != 0) DetailsNative.SelectObject(dc, owner.textFont);
+                if (font != 0) DetailsNative.SelectObject(dc, font);
                 if (draw.ItemType == 0)
                 {
                     bool selected = (SendMessage(list, 0x102C, (nint)draw.Draw.Item, 2) & 2) != 0; // LVIS_SELECTED
                     int column = stage == 0x10001 ? 0 : draw.SubItem;
-                    Color back = selected ? Theme.Selected : column == owner.sortedColumn ? Theme.SortColumn : Theme.ListBack;
+                    Color back = selected ? Theme.Selected : column == sortedColumn ? Theme.SortColumn : Theme.ListBack;
                     draw.Text = ColorTranslator.ToWin32(Theme.Text);
                     draw.TextBack = draw.Face = ColorTranslator.ToWin32(back);
                     if (selected)
@@ -372,6 +558,11 @@ public sealed partial class ShellViewHost
                         {
                             DetailsNative.GetClientRect(list, out var client);
                             var row = draw.Draw.Bounds;
+                            if (compare)
+                            {
+                                var actual = new DetailsNative.Rect();
+                                if (DetailsNative.SendMessage(list, 0x100E, (nint)draw.Draw.Item, ref actual) != 0) row = actual;
+                            }
                             row.Left = 0;
                             row.Right = client.Right;
                             DetailsNative.FillColor(dc, row, Theme.Selected);
@@ -381,12 +572,26 @@ public sealed partial class ShellViewHost
                 }
                 message.Result |= stage == 0x10001 ? 0x32 : 0x2; // CDRF_NEWFONT, subitem and item-postpaint notifications
             }
-            else if (stage == 0x10002 && DetailsNative.GetFocus() == list && (SendMessage(list, 0x0129, 0, 0) & 1) == 0)
+            else if (stage == 0x10002)
             {
-                if ((SendMessage(list, 0x102C, (nint)draw.Draw.Item, 1) & 1) == 0) return;
+                int state = (int)SendMessage(list, 0x102C, (nint)draw.Draw.Item, 3);
+                bool focus = (state & 1) != 0 && DetailsNative.GetFocus() == list && (SendMessage(list, 0x0129, 0, 0) & 1) == 0;
+                bool marked = compare && (state & 2) != 0;
+                if (!marked && !focus) return;
                 DetailsNative.GetClientRect(list, out var bounds);
                 bounds.Top = draw.Draw.Bounds.Top;
                 bounds.Bottom = draw.Draw.Bounds.Bottom;
+                if (marked)
+                {
+                    var stripe = new DetailsNative.Rect();
+                    if (DetailsNative.SendMessage(list, 0x100E, (nint)draw.Draw.Item, ref stripe) != 0)
+                    {
+                        stripe.Left = 0;
+                        stripe.Right = Math.Max(2, (int)DetailsNative.GetDpiForWindow(list) / 48);
+                        DetailsNative.FillColor(dc, stripe, Theme.Accent);
+                    }
+                }
+                if (!focus) return;
                 int saved = DetailsNative.SaveDC(dc);
                 DetailsNative.SetTextColor(dc, ColorTranslator.ToWin32(Theme.Text));
                 DetailsNative.DrawFocusRect(dc, ref bounds);
@@ -418,87 +623,111 @@ public sealed partial class ShellViewHost
             DetailsNative.InvalidateRect(list, ref row, false);
         }
 
-        private void DrawHeader(ref Message message)
+    }
+
+    private static readonly int ItemOffset = Marshal.OffsetOf<DetailsNative.CustomDraw>(nameof(DetailsNative.CustomDraw.Item)).ToInt32();
+
+    internal static void DrawServerRow(ref Message message, nint list)
+    {
+        // Let WinForms draw normal rows. Only selection needs the shared full-width fill.
+        int stage = Marshal.ReadInt32(message.LParam, Marshal.SizeOf<DetailsNative.NotifyHeader>());
+        if (stage == 1) { message.Result |= 0x20; return; }
+        if (stage is not (0x10001 or 0x30001 or 0x10002)) return;
+        nint item = Marshal.ReadIntPtr(message.LParam, ItemOffset);
+        if ((SendMessage(list, 0x102C, item, 2) & 2) == 0) return;
+        var draw = Marshal.PtrToStructure<DetailsNative.ListCustomDraw>(message.LParam);
+        DetailsWindow.DrawRow(ref message, list, draw, 0, -1, true);
+    }
+
+    internal static void DrawDetailsHeader(ref Message message, nint header, nint textFont)
+    {
+        var draw = Marshal.PtrToStructure<DetailsNative.CustomDraw>(message.LParam);
+        if (draw.Stage == 1)
         {
-            var draw = Marshal.PtrToStructure<DetailsNative.CustomDraw>(message.LParam);
-            nint header = owner.detailsHeader!.Handle;
-            if (draw.Stage == 1)
+            DetailsNative.GetClientRect(header, out var client);
+            DetailsNative.FillColor(draw.Dc, client, Theme.ListBack);
+            message.Result = 0x30; // CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT
+            return;
+        }
+        if (draw.Stage == 2) // CDDS_POSTPAINT: the native theme paints the trailing empty header too.
+        {
+            DetailsNative.GetClientRect(header, out var tail);
+            int count = (int)SendMessage(header, 0x1200, 0, 0), right = 0;
+            for (int i = 0; i < count; i++)
             {
-                DetailsNative.GetClientRect(header, out var client);
-                DetailsNative.FillColor(draw.Dc, client, Theme.ListBack);
-                message.Result = 0x30; // CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT
-                return;
+                var itemRect = new DetailsNative.Rect();
+                DetailsNative.SendMessage(header, 0x1207, i, ref itemRect); // HDM_GETITEMRECT
+                right = Math.Max(right, itemRect.Right);
             }
-            if (draw.Stage == 2) // CDDS_POSTPAINT: the native theme paints the trailing empty header too.
+            tail.Left = right;
+            if (tail.Left < tail.Right) DetailsNative.FillColor(draw.Dc, tail, Theme.ListBack);
+            return;
+        }
+        if (draw.Stage != 0x10001) return;
+        int saved = DetailsNative.SaveDC(draw.Dc);
+        nint buffer = Marshal.AllocHGlobal(1024);
+        try
+        {
+            var item = new DetailsNative.HeaderItem { Mask = 0x2 | 0x4, Text = buffer, TextMax = 512 };
+            if (DetailsNative.HeaderMessage(header, 0x120B, (nint)draw.Item, ref item) == 0) return; // HDM_GETITEMW
+            var bounds = draw.Bounds;
+            float dpi = DetailsNative.GetDpiForWindow(header) / 96f;
+            DetailsNative.FillColor(draw.Dc, bounds, (draw.State & 0x40) != 0 ? Theme.Hover : Theme.ListBack);
+            DetailsNative.Line(draw.Dc, Theme.Border,
+                new Point(bounds.Right - 1, bounds.Top), new Point(bounds.Right - 1, bounds.Bottom - 1));
+            var textBounds = bounds;
+            int padding = (int)Math.Round(6 * dpi);
+            textBounds.Left += padding;
+            textBounds.Right -= padding;
+            if ((item.Format & 0x40) != 0) // HDF_CHECKBOX (Explorer's select-all checkbox)
             {
-                DetailsNative.GetClientRect(header, out var tail);
-                int count = (int)SendMessage(header, 0x1200, 0, 0), right = 0;
-                for (int i = 0; i < count; i++)
+                int size = (int)Math.Round(13 * dpi);
+                var check = new Rectangle(textBounds.Left, bounds.Top + (bounds.Bottom - bounds.Top - size) / 2, size, size);
+                DetailsNative.Line(draw.Dc, Theme.Muted, new Point(check.Left, check.Top),
+                    new Point(check.Right, check.Top), new Point(check.Right, check.Bottom),
+                    new Point(check.Left, check.Bottom), new Point(check.Left, check.Top));
+                if ((item.Format & 0x80) != 0)
                 {
-                    var itemRect = new DetailsNative.Rect();
-                    DetailsNative.SendMessage(header, 0x1207, i, ref itemRect); // HDM_GETITEMRECT
-                    right = Math.Max(right, itemRect.Right);
+                    DetailsNative.Line(draw.Dc, Theme.Text, new Point(check.Left + 3, check.Top + size / 2),
+                        new Point(check.Left + size / 2, check.Bottom - 3), new Point(check.Right - 2, check.Top + 3));
                 }
-                tail.Left = right;
-                if (tail.Left < tail.Right) DetailsNative.FillColor(draw.Dc, tail, Theme.ListBack);
-                return;
+                textBounds.Left += size + padding;
             }
-            if (draw.Stage != 0x10001) return;
-            int saved = DetailsNative.SaveDC(draw.Dc);
-            nint buffer = Marshal.AllocHGlobal(1024);
-            try
+            if (textFont != 0) DetailsNative.SelectObject(draw.Dc, textFont);
+            DetailsNative.SetTextColor(draw.Dc, ColorTranslator.ToWin32(Theme.Text));
+            DetailsNative.SetBkMode(draw.Dc, 1); // TRANSPARENT
+            uint flags = 0x4 | 0x20 | 0x8000 | 0x800; // DT_VCENTER | SINGLELINE | END_ELLIPSIS | NOPREFIX
+            flags |= (item.Format & 3) switch { 1 => 2u, 2 => 1u, _ => 0u };
+            DetailsNative.DrawTextW(draw.Dc, buffer, -1, ref textBounds, flags);
+            if ((item.Format & 0x600) != 0)
             {
-                var item = new DetailsNative.HeaderItem { Mask = 0x2 | 0x4, Text = buffer, TextMax = 512 };
-                if (DetailsNative.HeaderMessage(header, 0x120B, (nint)draw.Item, ref item) == 0) return; // HDM_GETITEMW
-                var bounds = draw.Bounds;
-                float dpi = DetailsNative.GetDpiForWindow(header) / 96f;
-                DetailsNative.FillColor(draw.Dc, bounds, (draw.State & 0x40) != 0 ? Theme.Hover : Theme.ListBack);
-                DetailsNative.Line(draw.Dc, Theme.Border,
-                    new Point(bounds.Right - 1, bounds.Top), new Point(bounds.Right - 1, bounds.Bottom - 1));
-                var textBounds = bounds;
-                int padding = (int)Math.Round(6 * dpi);
-                textBounds.Left += padding;
-                textBounds.Right -= padding;
-                if ((item.Format & 0x40) != 0) // HDF_CHECKBOX (Explorer's select-all checkbox)
-                {
-                    int size = (int)Math.Round(13 * dpi);
-                    var check = new Rectangle(textBounds.Left, bounds.Top + (bounds.Bottom - bounds.Top - size) / 2, size, size);
-                    DetailsNative.Line(draw.Dc, Theme.Muted, new Point(check.Left, check.Top),
-                        new Point(check.Right, check.Top), new Point(check.Right, check.Bottom),
-                        new Point(check.Left, check.Bottom), new Point(check.Left, check.Top));
-                    if ((item.Format & 0x80) != 0)
-                    {
-                        DetailsNative.Line(draw.Dc, Theme.Text, new Point(check.Left + 3, check.Top + size / 2),
-                            new Point(check.Left + size / 2, check.Bottom - 3), new Point(check.Right - 2, check.Top + 3));
-                    }
-                    textBounds.Left += size + padding;
-                }
-                DetailsNative.SelectObject(draw.Dc, owner.textFont);
-                DetailsNative.SetTextColor(draw.Dc, ColorTranslator.ToWin32(Theme.Text));
-                DetailsNative.SetBkMode(draw.Dc, 1); // TRANSPARENT
-                uint flags = 0x4 | 0x20 | 0x8000 | 0x800; // DT_VCENTER | SINGLELINE | END_ELLIPSIS | NOPREFIX
-                flags |= (item.Format & 3) switch { 1 => 2u, 2 => 1u, _ => 0u };
-                DetailsNative.DrawTextW(draw.Dc, buffer, -1, ref textBounds, flags);
-                if ((item.Format & 0x600) != 0)
-                {
-                    int x = (bounds.Left + bounds.Right) / 2, y = bounds.Top + (int)Math.Round(3 * dpi);
-                    int radius = Math.Max(2, (int)Math.Round(3 * dpi));
-                    bool up = (item.Format & 0x400) != 0;
-                    DetailsNative.Line(draw.Dc, Theme.Muted, new Point(x - radius, y + (up ? radius : 0)),
-                        new Point(x, y + (up ? 0 : radius)), new Point(x + radius, y + (up ? radius : 0)));
-                }
-                message.Result = 4; // CDRF_SKIPDEFAULT: Windows theme text/background do not follow our palette.
+                int x = (bounds.Left + bounds.Right) / 2, y = bounds.Top + (int)Math.Round(3 * dpi);
+                int radius = Math.Max(2, (int)Math.Round(3 * dpi));
+                bool up = (item.Format & 0x400) != 0;
+                DetailsNative.Line(draw.Dc, Theme.Muted, new Point(x - radius, y + (up ? radius : 0)),
+                    new Point(x, y + (up ? 0 : radius)), new Point(x + radius, y + (up ? radius : 0)));
             }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
-                DetailsNative.RestoreDC(draw.Dc, saved);
-            }
+            message.Result = 4; // CDRF_SKIPDEFAULT: Windows theme text/background do not follow our palette.
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+            DetailsNative.RestoreDC(draw.Dc, saved);
         }
     }
 
     private static class DetailsNative
     {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ListColumn
+        {
+            internal uint Mask;
+            internal int Format, Width;
+            internal nint Text;
+            internal int TextMax, SubItem, Image, Order, MinWidth, DefaultWidth, IdealWidth;
+        }
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        internal static extern nint SetColumn(nint list, int message, int index, ref ListColumn column);
         internal static void FillColor(nint dc, Rect rect, Color color)
         {
             int previous = SetDCBrushColor(dc, ColorTranslator.ToWin32(color));

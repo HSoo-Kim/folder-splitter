@@ -129,7 +129,7 @@ public sealed partial class ExplorerPane
     {
         var members = tabs.Where(selection.Contains).ToArray();
         if (members.Length == 0) return;
-        var snapshot = members.Select(tab => new ClosedSelectionTab(tab.Host?.LocationPath, tabs.IndexOf(tab), tab.Group, tab == ActiveTab, tab.Pinned)).ToArray();
+        var snapshot = members.Select(tab => new ClosedSelectionTab(tab.Location, tabs.IndexOf(tab), tab.Group, tab == ActiveTab, tab.Pinned)).ToArray();
         var active = ActiveTab;
         bool wasSuppressed = SuppressSavedGroupSync;
         SuppressSavedGroupSync = true;
@@ -183,7 +183,7 @@ public sealed partial class ExplorerPane
                         groups.Add(old, group);
                     }
                 }
-                if (InsertTab(original.Host?.LocationPath, select: false, countVisit: false, group: group) is not { } tab)
+                if (InsertTab(original.Location, select: false, countVisit: false, group: group) is not { } tab)
                 {
                     RemoveTabsForMove(copied);
                     return [];

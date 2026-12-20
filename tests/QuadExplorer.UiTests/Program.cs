@@ -56,6 +56,7 @@ internal static partial class Program
         {
             var folders = Enumerable.Range(1, 4).Select(i => Directory.CreateDirectory(Path.Combine(root, $"Pane-{i}")).FullName).ToArray();
             if (scrollbarDemo) return RunScrollbarDemo(root);
+            if (args is ["--sftp", var port, var secondPort]) return RunSftp(root, int.Parse(port), int.Parse(secondPort));
             if (args is ["--published-group-smoke", var publishedExecutable, var publishedOutput])
                 return RunPublishedGroupSmoke(publishedExecutable, publishedOutput);
             if (args is ["--published-single-smoke", var singleExecutable, var singleOutput])

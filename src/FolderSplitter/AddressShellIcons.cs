@@ -52,6 +52,25 @@ internal static class AddressShellIcons
         return result ?? Get(association, attributes, icon | smallIcon | useAttributes);
     }
 
+    // Never give a remote name or path to Shell handlers. Only ask for a file-type association.
+    internal static Task<Bitmap?[]> LoadFileTypes(string[] extensions)
+    {
+        var completed = new TaskCompletionSource<Bitmap?[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StartThread(() =>
+        {
+            var icons = new Bitmap?[extensions.Length];
+            for (int i = 0; i < extensions.Length; i++)
+            {
+                PumpMessages();
+                try { icons[i] = Get(extensions[i], 0x80, 0x100 | 0x1 | 0x10); }
+                catch (Exception error) when (error is ArgumentException or ExternalException or InvalidOperationException)
+                { System.Diagnostics.Debug.WriteLine(error); }
+            }
+            completed.SetResult(icons);
+        });
+        return completed.Task;
+    }
+
     private static Bitmap? Get(string path, uint attributes, uint flags)
     {
         var info = new ShellFileInfo();

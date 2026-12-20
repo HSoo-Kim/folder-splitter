@@ -19,7 +19,7 @@ internal static partial class Program
         {
             try
             {
-                form.Size = new Size(1800, 900);
+                form.Size = new Size(Math.Max(1800, form.LogicalToDeviceUnits(1200)), 900);
                 var pane = form.GetPane(0);
                 if (pane.ActiveView is { HasNavigated: false } view)
                     await NavigationSignal(view).WaitAsync(TimeSpan.FromSeconds(20));
@@ -39,15 +39,9 @@ internal static partial class Program
 
     // Deliver native mouse messages to this private HWND with the same thread-local modifier
     // table used by the existing keyboard checks; never move the user's cursor or send global input.
-    private static void MsClickTab(ExplorerPane pane, FolderTab tab, Keys modifiers = Keys.None)
+    private static void MsClickTab(ExplorerPane pane, FolderTab tab, Keys modifiers = Keys.None, bool fromList = false)
     {
         pane.TabStrip.PerformLayout();
-        if (!tab.Button.Available || tab.Button.Bounds.Width <= tab.Button.CloseWidth)
-            throw new InvalidOperationException("The multi-select click target is not visible outside its close button.");
-        Rectangle bounds = tab.Button.Bounds;
-        Point point = new(bounds.Left + Math.Min(12, (bounds.Width - tab.Button.CloseWidth) / 2),
-            bounds.Top + bounds.Height / 2);
-        nint packed = (nint)((point.Y << 16) | (point.X & 0xffff));
         byte[] saved = new byte[256], state = new byte[256];
         if (!PnGetKeyboardState(saved)) throw new InvalidOperationException("Could not read modifier state for tab click.");
         if ((modifiers & Keys.Control) != 0) state[0x11] = state[0xA2] = 0x80;
@@ -56,6 +50,19 @@ internal static partial class Program
         try
         {
             if (!PnSetKeyboardState(state)) throw new InvalidOperationException("Could not set tab-click modifiers.");
+            if (fromList)
+            {
+                Check(pane.TabList.Available && !tab.Button.Available && tab.Group?.Collapsed != true,
+                    "Selection reaches an overflowed tab through the all-tabs menu");
+                TgTabListEntry(pane, tab).PerformClick();
+                return;
+            }
+            Rectangle bounds = tab.Button.Bounds;
+            Point point = new(bounds.Left + Math.Min(12, (bounds.Width - tab.Button.CloseWidth) / 2),
+                bounds.Top + bounds.Height / 2);
+            if (!tab.Button.Available || bounds.Width <= tab.Button.CloseWidth || pane.TabStrip.GetItemAt(point) != tab.Button)
+                throw new InvalidOperationException("The multi-select click target is not visible outside its close button.");
+            nint packed = (nint)((point.Y << 16) | (point.X & 0xffff));
             SendMessage(pane.TabStrip.Handle, 0x200, mouseKeys, packed);
             SendMessage(pane.TabStrip.Handle, 0x201, mouseKeys | 1, packed);
             SendMessage(pane.TabStrip.Handle, 0x202, mouseKeys, packed);
@@ -263,22 +270,23 @@ internal static partial class Program
             && pane.Groups.Count == 2 && pane.GroupMembers(first).Count == 2 && pane.GroupMembers(second).Count == 1,
             "batch ungroup leaves unselected source groups unchanged");
 
-        // Fourteen minimum-width tabs at the private desktop's DPI need more room than the normal capture fixture.
-        form.Width = 2600;
+        // Fourteen tabs can exceed the physical screen. Use the actual overflow menu
+        // for off-strip endpoints rather than sending clicks to invisible buttons.
+        void Pick(int index, Keys keys = Keys.None) => MsClickTab(pane, tabs[index], keys, fromList: !tabs[index].Button.Available);
         TgReset(pane, 14);
         tabs = pane.Tabs.ToArray();
-        MsClickTab(pane, tabs[0]);
-        MsClickTab(pane, tabs[12], Keys.Shift);
+        Pick(0);
+        Pick(12, Keys.Shift);
         FolderTab[] before = pane.Tabs.ToArray();
         var active = pane.ActiveTab;
-        MsCommand(pane, tabs[3], "Add 13 tabs to new group");
+        MsCommand(pane, tabs[10], "Add 13 tabs to new group");
         Check(!pane.Groups.Any() && pane.Tabs.SequenceEqual(before) && pane.ActiveTab == active
             && pane.SelectedTabs.SequenceEqual(tabs.Take(13)),
             "thirteen-tab new-group menu refuses atomically without changing order, selection or groups");
         TgLimitStatus(pane, "batch thirteen-tab new group");
-        MsClickTab(pane, tabs[0]);
-        MsClickTab(pane, tabs[11], Keys.Shift);
-        MsCommand(pane, tabs[4], "Add 12 tabs to new group");
+        Pick(0);
+        Pick(11, Keys.Shift);
+        MsCommand(pane, tabs[10], "Add 12 tabs to new group");
         await MsCloseGroupEditor();
         var full = tabs[0].Group!;
         Check(pane.GroupMembers(full).SequenceEqual(tabs.Take(12)) && tabs[12].Group is null && tabs[13].Group is null,
@@ -288,10 +296,10 @@ internal static partial class Program
         tabs = pane.Tabs.ToArray();
         var destination = pane.CreateGroup(tabs.Take(11).ToArray())!;
         pane.RenameGroup(destination, "Eleven members");
-        MsClickTab(pane, tabs[1]);
-        MsClickTab(pane, tabs[11], Keys.Control);
-        MsClickTab(pane, tabs[12], Keys.Control);
-        var menu = MsOpenMenu(pane, tabs[1], "Add tabs to group");
+        Pick(1);
+        Pick(11, Keys.Control);
+        Pick(12, Keys.Control);
+        var menu = MsOpenMenu(pane, tabs[11], "Add tabs to group");
         try
         {
             var add = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "Add tabs to group");
@@ -301,9 +309,9 @@ internal static partial class Program
                 "existing-group submenu counts only incoming tabs and disables a batch that would make thirteen");
         }
         finally { menu.Close(); }
-        MsClickTab(pane, tabs[1]);
-        MsClickTab(pane, tabs[11], Keys.Control);
-        menu = MsOpenMenu(pane, tabs[1], "Add tabs to group");
+        Pick(1);
+        Pick(11, Keys.Control);
+        menu = MsOpenMenu(pane, tabs[11], "Add tabs to group");
         try
         {
             var add = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "Add tabs to group");
@@ -316,8 +324,6 @@ internal static partial class Program
             && tabs[12].Group is null && tabs[13].Group is null && pane.ActiveTab == tabs[11],
             "batch Add tabs to group joins at exact capacity without double-counting an existing selected member");
         TgContiguous(pane, "batch grouping capacity boundaries");
-        form.Width = 1800;
-        form.Refresh();
     }
 
     private static async Task MsMenuScope(MainForm form, ExplorerPane pane, string[] paths)

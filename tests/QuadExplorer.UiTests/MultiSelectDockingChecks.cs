@@ -21,6 +21,8 @@ internal static partial class Program
             var form = context.Windows.Single();
             await MultiWindowReady(form);
             form.SetSidebarVisible(false);
+            // Both halves must expose five real tab targets, not stale bounds from overflow.
+            form.Width = Math.Max(form.Width, form.LogicalToDeviceUnits(1120));
             var transport = new HarmonyLib.Harmony("FolderSplitter.MultiSelectDocking");
             var method = HarmonyLib.AccessTools.Method(typeof(Control), nameof(Control.DoDragDrop),
                 [typeof(object), typeof(DragDropEffects)]);

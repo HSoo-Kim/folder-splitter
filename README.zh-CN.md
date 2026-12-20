@@ -8,7 +8,7 @@
 
 | 下载 | 系统要求 | 启动方法 |
 | --- | --- | --- |
-| **[Windows 0.9.3 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.9.3/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
+| **[Windows 0.10.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.0/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 及以上，Apple 芯片或 Intel | 解压后将应用移到“应用程序”文件夹。[Mac 版指南（英文）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
 
 <picture>
@@ -52,8 +52,8 @@
 
 Folder Splitter 在应用内按相关性排序。Everything 搜索 EFU 文件列表，计时包括通过 IPC 将按名称排序的结果传回测试程序的时间。两者均不计建立索引和绘制界面的时间。 [测试方法与补充结果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#performance)
 
-## Windows 0.9.3 的变化
+## Windows 0.10.0 的变化
 
-每个窗格内的普通标签页现在等宽。切换到名称长短不同的文件夹时，相邻标签页的位置保持不变。
+按 `Ctrl+K` 连接 SFTP 服务器。并排打开本地和服务器文件夹，拖放文件即可传输，也可以按名称搜索。双击支持的文档或代码文件，用本地应用编辑并保存到原文件，改动就会同步到服务器。如果服务器上的原文件已更改，自动保存会暂停，并保留本地副本。
 
-[快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.9.3) · [MIT 许可证](LICENSE)
+[快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.0) · [MIT 许可证](LICENSE)

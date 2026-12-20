@@ -15,6 +15,20 @@ internal static class FileOperations
     private static int activeOperations;
     internal static bool InProgress => Volatile.Read(ref activeOperations) != 0;
 
+    internal static bool RunTransfer(Func<bool> run)
+    {
+        Interlocked.Increment(ref activeOperations);
+        try { return run(); }
+        finally { Interlocked.Decrement(ref activeOperations); }
+    }
+
+    internal static async Task RunServerChangeAsync(Func<Task> run)
+    {
+        Interlocked.Increment(ref activeOperations);
+        try { await run(); }
+        finally { Interlocked.Decrement(ref activeOperations); }
+    }
+
     private static IFileOperation CreateOperation()
     {
         var type = Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"), throwOnError: true)!;

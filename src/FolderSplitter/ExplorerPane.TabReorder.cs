@@ -162,7 +162,7 @@ public sealed partial class ExplorerPane
             SetLocalizedStatus(reason);
             return false;
         }
-        var tab = InsertTab(source.Host?.LocationPath, select: false, countVisit: false, group: group);
+        var tab = InsertTab(source.Location, select: false, countVisit: false, group: group);
         if (tab is null) return false;
         var active = ActiveTab;
         tabs.Remove(tab);

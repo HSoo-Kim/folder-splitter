@@ -15,9 +15,14 @@ internal static partial class Program
     private static void TgDragEvent(TabDockOverlay overlay, string name, EventArgs args) =>
         typeof(Control).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(overlay, [args]);
 
-    private static Point TgJoinPoint(ExplorerPane pane, TabGroup group) => group.Collapsed
-        ? TgStripPoint(pane, TgChip(pane, group), after: true)
-        : TgStripPoint(pane, pane.GroupMembers(group).Last().Button, after: true);
+    private static Point TgJoinPoint(ExplorerPane pane, TabGroup group)
+    {
+        ToolStripItem target = group.Collapsed ? TgChip(pane, group) : pane.GroupMembers(group).Last().Button;
+        Point point = TgStripPoint(pane, target, after: true);
+        Check(target.Available && pane.TabStrip.GetItemAt(pane.TabStrip.PointToClient(point)) == target,
+            "Group dwell starts on the visible trailing edge of the chip or last member");
+        return point;
+    }
 
     private static void TgAssertDwellPreview(ExplorerPane pane, TabGroup group, TabDockOverlay overlay,
         bool armed, string scenario)

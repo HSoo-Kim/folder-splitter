@@ -1,4 +1,4 @@
-# Folder Splitter 0.9.3 for Windows
+# Folder Splitter 0.10.0 for Windows
 
 [← Overview and downloads](../README.md) · **English** · [한국어](GUIDE.ko.md) · [日本語](GUIDE.ja.md) · [简体中文](GUIDE.zh-CN.md)
 
@@ -17,7 +17,7 @@ Press `Ctrl+1` through `Ctrl+4` to change the layout. The arrow beside the three
 | Look inside another folder without leaving your tab | Middle-click a folder or use `Ctrl+Enter` to open it in a background tab. `Ctrl+Shift+Enter` switches to the new tab. |
 | Open the same folder twice | Right-click the tab and choose `Duplicate tab`. `Ctrl+T` creates a blank tab ready for an address. |
 | Split a pane with a tab | Drag the tab to the edge of a file list. Drop it in the center to move it to that pane. Follow the blue preview or press `Esc` to cancel. |
-| Move several tabs to another window | `Ctrl+click` individual tabs or `Shift+click` a range, then drag the selection to the other window. Drag a group label to move the whole group. |
+| Move several tabs to another window | In the tab strip or the all-tabs list, `Ctrl+click` individual tabs or `Shift+click` a range, then drag the selection to the other window. Drag a group label to move the whole group. |
 | Return to a folder often | Press `Ctrl+D` to add it to Favorites. Drag to reorder. On first launch, the app imports folders pinned in File Explorer. Use `Manage...` to import again or export favorites. |
 
 ### Pins, groups and workspaces
@@ -38,6 +38,24 @@ A pane holds up to 32 tabs and a group holds up to 12. You can save 30 groups, 2
 - **Narrow by path.** `Invoices/May` joins the end of a folder name to the beginning of an item name inside it. Type a full folder path to go there directly.
 - **See more results.** The list starts with up to 50 matches. Choose `Show more results` to see up to 200, then 500. Choosing a file opens the containing folder and selects the file. Middle-click a result to open it in a new tab.
 - **Filter this folder.** Press `Ctrl+F` to narrow the current listing by name, even when the command bar is hidden. `Esc` or navigating to another folder clears the filter.
+
+### Open a server folder (SFTP)
+
+Double-click or press **Enter** to open a supported server file in its associated local app (including legacy PPT, DOC and XLS). Code opens as text, never as a program. Open only files you trust. Keep **Server Auto Save** open. **Ctrl+S** in the local app updates the original; **Save As** to a different file does not. Close the document in the app, check the saved time, then choose **Finish editing**.
+
+Choose **Reconnect** after a disconnect. Auto Save stops on a conflict. Choose **Open working folder** to compare files or **Keep copy and stop** to retain your edits under `%LOCALAPPDATA%\FolderSplitter\ServerEdits`. **Local app editing** has no fixed size limit. Allow room for the working file and a temporary upload copy on your PC, and for the original and replacement on the server. **F4** opens the built-in text editor for files up to 4 MB. Executables and shortcuts are not launched.
+
+Before replacing the original, Folder Splitter checks that the upload matches your edits and that the original hasn't changed. If the server allows a separate SSH connection and `sha256sum`, only the SHA-256 values travel back. Otherwise, Folder Splitter reads both files over SFTP to verify them. A mismatch stops the save.
+
+Use **… → Show hidden server items** or **Ctrl+Shift+.** to toggle names beginning with a dot, such as .env and .git. This setting persists across all server tabs and searches. It does not change Windows Explorer or the files on the server.
+
+Right-click the server list or choose **…**. Use **Ctrl+Shift+N** for a new folder, **F2** to rename, and **Ctrl+C / Ctrl+V** to copy within Folder Splitter. **Ctrl+X / Ctrl+V** moves items only within one server. Copies to another server or a local folder keep the originals.
+
+**Delete** asks before moving items to **.foldersplitter-trash** in the current folder. This uses server space, not the Windows Recycle Bin. Press **Ctrl+Z** in that folder to restore. After reconnecting, choose **Open this folder's trash**, then right-click a batch to restore it. Conflicting names are never overwritten. **Shift+Delete** permanently removes the selection and all its contents after confirmation.
+
+- Choose **Connect to server** in the sidebar or press `Ctrl+K`. Enter an alias and the actual host, or import a simple Host entry from an SSH config file. Verify the host key fingerprint with the server administrator before accepting it. Passwords and key passphrases are not saved. Restored tabs stay disconnected until you connect. If the host key changes, the connection is blocked. After confirming the change with your administrator, open **Edit server**, choose **Verify a new fingerprint from the administrator**, paste the fingerprint they provided, and click **Verify and save**. The old pin is retained until authentication succeeds.
+- Use `Ctrl+2` for side-by-side **Local** and **Server** panes. Server tabs show a server icon and alias. Drag files or folders between panes or press `Ctrl+Alt+C`. **Upload** copies to the server; **Download** copies to the PC. Choose another folder with the arrow beside Download. Check both locations before confirming. For a name conflict, keep both or skip the item. You can apply either choice to the remaining duplicate files. Confirm **Back up and replace** for each file you want to update. The previous version is kept beside it as `.bak`, `.bak.2` and so on. Updating a server file requires atomic replacement support.
+- Enable file-name search in the server settings to index names and paths under the start folder on this PC after connecting. With `Ctrl+L`, `train.py` searches local drives and connected, indexed servers. `121.5:train.py` searches only the server named `121.5`. `Ctrl+F` filters the current folder. To include changes made outside the app, choose **Servers → alias → Refresh search index**.
 
 ### If a file is missing from search
 

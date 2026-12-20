@@ -66,8 +66,8 @@ internal sealed class FolderTabButton : ToolStripButton
     internal Rectangle PinBounds => Pinned ? new(Width - ActionWidth, 0, ActionWidth, Height) : Rectangle.Empty;
     internal int ActionWidth => (int)Math.Round(28 * (Owner?.DeviceDpi ?? 96) / 96d);
 
-    internal Rectangle CloseBounds => Pinned ? Rectangle.Empty : new(Width - ActionWidth, 0, ActionWidth, Height);
-    internal int CloseWidth => Pinned ? 0 : ActionWidth;
+    internal Rectangle CloseBounds => Pinned ? Rectangle.Empty : new(Width - CloseWidth, 0, CloseWidth, Height);
+    internal int CloseWidth => Pinned ? 0 : Math.Min(ActionWidth, Width / 2);
 
     public FolderTabButton()
     {

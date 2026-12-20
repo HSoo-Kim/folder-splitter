@@ -102,9 +102,11 @@ internal static partial class Program
                 foreach (string kind in new[] { "tab", "selection", "group" })
                 {
                     context.SetCloseToTray(tray);
-                    var sourceWindow = context.CreateWindowFromActive(first);
+                    // Start the Shell views we will actually drag. Replacing a
+                    // freshly navigated view races its asynchronous enumeration.
+                    var sourceWindow = context.CreateWindowFromFolders(first,
+                        kind == "tab" ? [paths[0]] : [paths[0], paths[1]]);
                     await MultiWindowReady(sourceWindow);
-                    CdReset(sourceWindow, kind == "tab" ? [paths[0]] : [paths[0], paths[1]]);
                     MultiWindowPlace(sourceWindow, 0, 0, 1000, 700);
                     var source = sourceWindow.GetPane(0);
                     var (tab, group, members) = CdPayload(source, kind, whole: true);

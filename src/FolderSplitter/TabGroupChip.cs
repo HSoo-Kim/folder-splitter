@@ -222,18 +222,24 @@ internal sealed class TabGroupChip : ToolStripButton
         Color foreground = Theme.GroupTextColor(Group.Color);
         Theme.PaintGroupPill(e.Graphics, bounds, Group.Color, Selected || DropJoinArmed, Pressed);
         int icon = Math.Min(Scale(14), bounds.Height - Scale(6));
-        var glyph = new Rectangle(bounds.Left + Scale(7), bounds.Top + (bounds.Height - icon) / 2, icon, icon);
         bool showIncomingCount = DropJoinArmed && Group.Collapsed;
-        if (!showIncomingCount) Theme.PaintGroupFolder(e.Graphics, glyph, Group.Color);
-        if (labelText.Length != 0 || DropJoinArmed && Group.Collapsed)
+        bool showLabel = labelText.Length != 0 && bounds.Width >= Scale(26 + 7 + 14);
+        if (!showIncomingCount)
+        {
+            int left = bounds.Left + (showLabel ? Scale(7) : (bounds.Width - icon) / 2);
+            var glyph = new Rectangle(left, bounds.Top + (bounds.Height - icon) / 2, icon, icon);
+            Theme.PaintGroupFolder(e.Graphics, glyph, Group.Color);
+        }
+        if (showLabel || showIncomingCount)
         {
             var label = Rectangle.FromLTRB(bounds.Left + Scale(showIncomingCount ? 7 : 26), bounds.Top, bounds.Right - Scale(7), bounds.Bottom);
             var flags = LabelFlags;
             if (RightToLeft == RightToLeft.Yes) flags |= TextFormatFlags.RightToLeft;
-            if (DropJoinArmed && Group.Collapsed)
+            if (showIncomingCount)
             {
                 // Reserve the count suffix rather than resizing the chip beneath the held pointer.
-                string suffix = $"{labelCount} +{DropJoinCount}";
+                if (!showLabel) label = bounds;
+                string suffix = showLabel ? $"{labelCount} +{DropJoinCount}" : $"+{DropJoinCount}";
                 int countWidth = Math.Min(label.Width, TextRenderer.MeasureText(e.Graphics, suffix, Font,
                     Size.Empty, LabelFlags & ~TextFormatFlags.EndEllipsis).Width);
                 var countBounds = new Rectangle(label.Right - countWidth, label.Top, countWidth, label.Height);
@@ -241,7 +247,8 @@ internal sealed class TabGroupChip : ToolStripButton
                 label.Width = Math.Max(0, label.Width - countWidth - Scale(3));
                 labelText = Group.Name;
             }
-            TextRenderer.DrawText(e.Graphics, labelText, Font, label, foreground, flags);
+            if (showLabel && label.Width > 0)
+                TextRenderer.DrawText(e.Graphics, labelText, Font, label, foreground, flags);
         }
         if (Selected && Owner is { ContainsFocus: true })
         {

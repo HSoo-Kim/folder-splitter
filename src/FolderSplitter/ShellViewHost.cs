@@ -629,6 +629,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         EndSettling();
         navigationReady = false;
         showingRecent = false;
+        if (serverComparison && detailsList is { Handle: not 0 } list) FitComparisonColumns(list.Handle);
         itemCountTimer.Stop();
         SetItemCount(null);
         HasNavigated = false;
@@ -674,6 +675,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         recentLocations.Insert(0, LocationPath);
         if (recentLocations.Count > 16) recentLocations.RemoveAt(16);
         navigationReady = true;
+        if (serverComparison) QueueDetailsAppearance();
         if (showingRecent)
         {
             ListMostRecentFirst();

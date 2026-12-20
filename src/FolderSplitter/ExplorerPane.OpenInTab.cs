@@ -7,13 +7,14 @@ public sealed partial class ExplorerPane
 {
     private sealed class DropFeedbackStrip : ToolStrip
     {
-        internal event Action<Graphics>? PaintDropSlot;
+        internal event Action<Graphics>? PaintDropFeedback;
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            // ToolStrip raises Paint before painting items; cover their ink after the items.
-            PaintDropSlot?.Invoke(e.Graphics);
+            // The adjacent tab's icon can cover the progress bar at high DPI.
+            // Paint the marker and ghost together, after ToolStrip draws its items.
+            PaintDropFeedback?.Invoke(e.Graphics);
         }
     }
 
@@ -100,15 +101,10 @@ public sealed partial class ExplorerPane
         newTab.DragOver += ExternalDragOver;
         newTab.DragLeave += (_, _) => ClearExternalDrop();
         newTab.DragDrop += ExternalDragDrop;
-        tabStrip.Paint += (_, e) =>
+        ((DropFeedbackStrip)tabStrip).PaintDropFeedback += graphics =>
         {
-            if (externalDropPlan is not { } plan) return;
-            TabDockOverlay.PaintStripFeedback(e.Graphics, plan, tabStrip.PointToScreen(Point.Empty), false, paintGhost: false);
-        };
-        ((DropFeedbackStrip)tabStrip).PaintDropSlot += graphics =>
-        {
-            if (externalDropPlan is { JoinGroup: not null } plan)
-                TabDockOverlay.PaintStripGhost(graphics, plan, tabStrip.PointToScreen(Point.Empty));
+            if (externalDropPlan is { } plan)
+                TabDockOverlay.PaintStripFeedback(graphics, plan, tabStrip.PointToScreen(Point.Empty), false);
         };
     }
 

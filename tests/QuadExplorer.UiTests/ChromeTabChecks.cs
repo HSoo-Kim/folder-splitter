@@ -26,6 +26,7 @@ internal static partial class Program
     private static async Task TgChromeRefinements(MainForm form, ExplorerPane pane, string[] paths)
     {
         TgResetForm(form);
+        form.Width = Math.Max(form.Width, form.LogicalToDeviceUnits(1140));
         await TgNamedPins(form, pane, paths);
         pane.ReplaceTabs(new PaneState { Tabs = paths.Take(6).ToList() });
         var tabs = pane.Tabs.ToArray();
@@ -220,6 +221,7 @@ internal static partial class Program
         form.LoadWorkspace("Pinned workspace");
         Check(pane.PinnedCount == savedPins && pane.CaptureState().PinnedCount == savedPins,
             "workspace save and load retain the pinned prefix");
+        Size originalSize = form.Size;
         form.Size = new Size(920, 760);
         while (pane.TabCount < 32) pane.AddBlankTab();
         Check(pane.PinnedCount == 2 && pane.Tabs.Take(2).All(tab => tab.Button.Available)
@@ -228,7 +230,7 @@ internal static partial class Program
         before = pane.TabCount;
         TgKey(form, Keys.Control | Keys.T);
         Check(pane.TabCount == before, "pinned tabs still count toward the 32-tab limit");
-        form.Size = new Size(1400, 900);
+        form.Size = originalSize;
 
         TgResetForm(form, 2);
         pane.ReplaceTabs(new PaneState { Tabs = paths.Take(3).ToList(), PinnedCount = 1 });
@@ -339,7 +341,7 @@ internal static partial class Program
         pane.Dock = DockStyle.None;
         try
         {
-            pane.Width = 760;
+            pane.Width = pane.LogicalToDeviceUnits(608);
             pane.PerformLayout();
             await NativeAppearanceDispatch(form);
             Check(pins.All(tab => tab.Button.Text!.EndsWith('\u2026') && tab.Button.Text.Length > 1
@@ -350,7 +352,7 @@ internal static partial class Program
                 foreach (var tab in pins) TgPinTextGap(image, tab.Button);
                 TgSave(image, Path.Combine(TgPolishOutput(), "named-pins-crowded.png"));
             }
-            pane.Width = 420;
+            pane.Width = pane.LogicalToDeviceUnits(336);
             pane.PerformLayout();
             await NativeAppearanceDispatch(form);
             Check(pins.All(tab => tab.Button.Available && tab.Button.Text == "" && !tab.Button.PinBounds.IsEmpty

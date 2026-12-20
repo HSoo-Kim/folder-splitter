@@ -37,8 +37,12 @@ internal sealed class AddressCandidates : Form
     internal IReadOnlyList<SearchHit> Hits { get; private set; } = [];
     internal SearchHit? SelectedHit => rows.SelectedItem as SearchHit;
 
-    internal AddressCandidates(int pane, Func<SearchHit, Bitmap?>? loadIcon = null)
+    private readonly UiText language;
+    private readonly Theme.ServerIcons serverIcons = new();
+    private Font? sourceFont;
+    internal AddressCandidates(int pane, Func<SearchHit, Bitmap?>? loadIcon = null, UiText? text = null)
     {
+        language = text ?? new UiText();
         this.loadIcon = loadIcon ?? AddressShellIcons.Load;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -114,6 +118,11 @@ internal sealed class AddressCandidates : Form
         {
             Font = address.Font;
             rows.Font = Font;
+            if (sourceFont == null || sourceFont.Name != Font.Name || sourceFont.Size != Font.Size)
+            {
+                sourceFont?.Dispose();
+                sourceFont = new Font(Font, FontStyle.Bold);
+            }
             rows.ItemHeight = Math.Max(Scale(42), Font.Height * 2 + Scale(10));
             rows.Items.Clear();
             rows.Enabled = message is null;
@@ -202,7 +211,7 @@ internal sealed class AddressCandidates : Form
                 icons[stale].Dispose();
                 icons.Remove(stale);
             }
-            pendingIcons = current.Where(hit => !icons.ContainsKey(hit)).ToArray();
+            pendingIcons = current.Where(hit => !SftpPath.HasScheme(hit.FullPath) && !icons.ContainsKey(hit)).ToArray();
             if (iconsDisposed || iconWorkerRunning || pendingIcons.Length == 0) return;
             iconWorkerRunning = true;
             AddressShellIcons.StartThread(LoadIcons);
@@ -305,7 +314,13 @@ internal sealed class AddressCandidates : Form
         int iconSize = Scale(20);
         var iconBounds = new Rectangle(e.Bounds.Left + Scale(7),
             e.Bounds.Top + (e.Bounds.Height - iconSize) / 2, iconSize, iconSize);
-        lock (iconGate)
+        bool remote = SftpPath.TryParse(hit.FullPath, out var location);
+        if (remote)
+        {
+            if (selected) e.Graphics.FillRectangle(SystemBrushes.HighlightText, iconBounds);
+            e.Graphics.DrawImage(serverIcons[location.Alias], iconBounds);
+        }
+        else lock (iconGate)
         {
             if (icons.TryGetValue(hit, out Bitmap? image)) e.Graphics.DrawImage(image, iconBounds);
             else awaitingPaint.Add(hit);
@@ -313,10 +328,19 @@ internal sealed class AddressCandidates : Form
         int titleLeft = e.Bounds.Left + Scale(39);
         var title = new Rectangle(titleLeft, e.Bounds.Top + Scale(3),
             Math.Max(0, e.Bounds.Right - titleLeft - Scale(7)), Font.Height + 2);
-        TextRenderer.DrawText(e.Graphics, Path.GetFileName(hit.FullPath.TrimEnd('\\')), Font, title, foreground,
+        string name = remote ? SftpPath.Leaf(location.Path) : Path.GetFileName(hit.FullPath.TrimEnd('\\'));
+        TextRenderer.DrawText(e.Graphics, name, Font, title, foreground,
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         var path = new Rectangle(title.Left, title.Bottom, title.Width, Font.Height + 2);
-        TextRenderer.DrawText(e.Graphics, hit.FullPath, Font, path, selected ? foreground : Theme.Muted,
+        string origin = remote ? language.T("Server · {0}", location.Alias) : language.T("Local");
+        int tagWidth = Math.Min(path.Width / 2, TextRenderer.MeasureText(e.Graphics, origin, sourceFont).Width);
+        var tag = new Rectangle(path.Left, path.Top, tagWidth, path.Height);
+        TextRenderer.DrawText(e.Graphics, origin, sourceFont, tag, selected ? foreground : remote ? Theme.Accent : foreground,
+            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        path = Rectangle.FromLTRB(Math.Min(path.Right, tag.Right + Scale(5)), path.Top, path.Right, path.Bottom);
+        string full = remote ? location.Path : hit.FullPath;
+        string display = full.Length > 22 ? ExplorerPane.CompactPath(full, Font, path.Width) : full;
+        TextRenderer.DrawText(e.Graphics, display, Font, path, selected ? foreground : Theme.Muted,
             TextFormatFlags.SingleLine | TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix);
     }
 
@@ -366,6 +390,8 @@ internal sealed class AddressCandidates : Form
                 icons.Clear();
             }
             tips.Dispose();
+            serverIcons.Dispose();
+            sourceFont?.Dispose();
         }
         base.Dispose(disposing);
     }

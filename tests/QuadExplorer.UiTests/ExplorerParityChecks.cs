@@ -70,6 +70,15 @@ internal static partial class Program
                     .All(name => Command(name) is not null), "every pane has File Explorer's commands above the file list");
                 var search = (ToolStripTextBox)Command("filter");
                 var commandStrip = search.Owner!;
+                // At 200% a two-pane window can start in compact mode even with no saved servers.
+                if (!search.Available)
+                {
+                    var find = commandStrip.Items.OfType<ToolStripButton>().Single(item => item.AccessibleName == "Filter this folder (Ctrl+F)");
+                    Check(find.Visible && find.Enabled && commandStrip.ClientRectangle.Contains(find.Bounds),
+                        $"Compact local pane has an accessible folder filter: {commandStrip.Width}px, button {find.Bounds}");
+                    await NativeAppearanceIdle(() => form.Width = Screen.FromControl(form).WorkingArea.Width);
+                }
+                Check(search.Visible && commandStrip.ClientRectangle.Contains(search.Bounds), "Wide local pane displays the inline filter");
                 using (var image = new Bitmap(commandStrip.Width, commandStrip.Height))
                 {
                     using var graphics = Graphics.FromImage(image);

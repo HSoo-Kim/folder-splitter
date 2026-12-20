@@ -733,6 +733,47 @@ internal static class Theme
         return strip;
     }
 
+    // A stable visual cue across tabs, the sidebar and search. The alias remains
+    // the identifier: a palette can repeat, and its order must not depend on login.
+    internal sealed class ServerIcons : IDisposable
+    {
+        private static readonly Color[] colors = [Color.FromArgb(34, 105, 200), Color.FromArgb(29, 128, 157),
+            Color.FromArgb(27, 133, 99), Color.FromArgb(131, 89, 190), Color.FromArgb(169, 91, 42), Color.FromArgb(175, 65, 119)];
+        private readonly Bitmap?[] images = new Bitmap?[colors.Length];
+
+        internal Bitmap this[string alias]
+        {
+            get
+            {
+                uint hash = 0;
+                foreach (char c in alias) hash = unchecked(hash * 31 + char.ToUpperInvariant(c));
+                int slot = (int)(hash % (uint)colors.Length);
+                return images[slot] ??= ServerIcon(colors[slot]);
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var image in images) image?.Dispose();
+        }
+    }
+
+    private static Bitmap ServerIcon(Color color)
+    {
+        var image = new Bitmap(20, 20);
+        using var g = Graphics.FromImage(image);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var fill = new SolidBrush(color);
+        foreach (int y in new[] { 3, 11 })
+        {
+            using var shape = Rounded(new Rectangle(1, y, 18, 6), 2);
+            g.FillPath(fill, shape);
+            g.FillEllipse(Brushes.White, 4, y + 2, 2, 2);
+            g.DrawLine(Pens.White, 11, y + 3, 16, y + 3);
+        }
+        return image;
+    }
+
     public static Image FolderIcon()
     {
         var image = new Bitmap(20, 20);
@@ -830,6 +871,14 @@ internal static class Theme
             {
                 var imageBounds = new Rectangle(content.Left + (content.Width - image.Width) / 2,
                     content.Top + (content.Height - image.Height) / 2, image.Width, image.Height);
+                if (TextImageRelation == TextImageRelation.ImageBeforeText && ImageAlign == ContentAlignment.MiddleLeft)
+                {
+                    int size = Theme.Scale(18, DeviceDpi);
+                    imageBounds = new Rectangle(content.X, content.Y + (content.Height - size) / 2, size, size);
+                    int offset = size + Theme.Scale(9, DeviceDpi);
+                    content.X += offset;
+                    content.Width = Math.Max(0, content.Width - offset);
+                }
                 if (Enabled) e.Graphics.DrawImage(image, imageBounds);
                 else ControlPaint.DrawImageDisabled(e.Graphics, image, imageBounds.X, imageBounds.Y, fill);
             }
@@ -913,7 +962,7 @@ internal static class Theme
             foreach (var item in strip.Items.Cast<ToolStripItem>()
                 .Where(item => item.Available && item.Placement == ToolStripItemPlacement.Main).OrderBy(item => item.Bounds.Left))
             {
-                bool button = item is ToolStripButton or ToolStripDropDownButton
+                bool button = item is ToolStripButton or ToolStripDropDownButton or ToolStripSplitButton
                     && item is not FolderTabButton and not TabGroupChip;
                 if (button && group is { } open && item.Bounds.Left - open.Right <= gap)
                 {
@@ -928,7 +977,15 @@ internal static class Theme
         }
         protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e) => PaintItem(e);
         protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e) => PaintItem(e);
-        protected override void OnRenderSplitButtonBackground(ToolStripItemRenderEventArgs e) => PaintItem(e);
+        protected override void OnRenderSplitButtonBackground(ToolStripItemRenderEventArgs e)
+        {
+            PaintItem(e);
+            var split = (ToolStripSplitButton)e.Item;
+            var arrow = split.DropDownButtonBounds;
+            using var divider = new Pen(Border);
+            e.Graphics.DrawLine(divider, arrow.Left, 5, arrow.Left, arrow.Bottom - 6);
+            DrawArrow(new ToolStripArrowRenderEventArgs(e.Graphics, split, arrow, Text, ArrowDirection.Down));
+        }
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) => PaintItem(e);
 
         private static void PaintItem(ToolStripItemRenderEventArgs e)
@@ -1006,6 +1063,11 @@ internal static class Theme
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             bool isChecked = e.Item is ToolStripButton { Checked: true } && e.Item is not FolderTabButton;
+            if (e.Item is ToolStripSplitButton { Enabled: false })
+            {
+                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, Muted, e.TextFormat);
+                return;
+            }
             e.TextColor = !e.Item.Enabled ? Muted
                 : e.Item is ToolStripMenuItem menu && e.Text == menu.ShortcutKeyDisplayString ? Muted
                 : isChecked ? Accent : Recolor(e.Item.ForeColor, true, Text);

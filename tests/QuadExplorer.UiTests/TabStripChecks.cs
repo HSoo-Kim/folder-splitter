@@ -130,6 +130,11 @@ internal static partial class Program
                 Check(pane.SelectedIndex == pane.TabButtons.Count - 1 && pane.TabButtons[^1].Available
                     && !pane.TabButtons[0].Available, "choosing a hidden tab from the list selects and reveals it");
 
+                MsClickTab(pane, pane.Tabs[0], Keys.Control, fromList: true);
+                MsSelected(pane, "Ctrl-click across overflow", pane.Tabs[0], pane.Tabs[^1]);
+                MsClickTab(pane, pane.Tabs[^1], Keys.Shift, fromList: true);
+                MsSelected(pane, "Shift-click across overflow", pane.Tabs.ToArray());
+                pane.SelectTab(pane.TabCount - 1);
                 pane.FocusFiles();
                 var center = strip.PointToScreen(new Point(strip.Width / 2, strip.Height / 2));
                 bool Wheel(int message, int delta, Point at)

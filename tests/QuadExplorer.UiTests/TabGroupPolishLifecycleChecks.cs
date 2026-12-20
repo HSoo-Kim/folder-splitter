@@ -92,6 +92,7 @@ internal static partial class Program
 
     private static void TgPolishDrags(MainForm form)
     {
+        Size originalSize = form.Size;
         var transport = new HarmonyLib.Harmony("FolderSplitter.TabGroupPolish");
         var method = HarmonyLib.AccessTools.Method(typeof(Control), nameof(Control.DoDragDrop),
             [typeof(object), typeof(DragDropEffects)]);
@@ -203,7 +204,7 @@ internal static partial class Program
         {
             blankTabDrop = null;
             transport.Unpatch(method, HarmonyLib.HarmonyPatchType.Prefix, transport.Id);
-            form.Size = new Size(1400, 900);
+            form.Size = originalSize;
             TgResetForm(form);
         }
     }

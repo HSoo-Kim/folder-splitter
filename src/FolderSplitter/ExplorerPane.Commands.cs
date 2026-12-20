@@ -51,7 +51,11 @@ public sealed partial class ExplorerPane
         AddCommand("\uE8F4", "New folder", "Ctrl+Shift+N", () => ActiveView?.InvokeBackgroundVerb("NewFolder"), false);
         AddCommand("\uE8C6", "Cut", "Ctrl+X", () => ActiveView?.InvokeSelectionVerb("cut"), true);
         AddCommand("\uE8C8", "Copy", "Ctrl+C", () => ActiveView?.InvokeSelectionVerb("copy"), true);
-        AddCommand("\uE77F", "Paste", "Ctrl+V", () => ActiveView?.InvokeBackgroundVerb("paste"), false);
+        AddCommand("\uE77F", "Paste", "Ctrl+V", () =>
+        {
+            if (Servers?.ClipboardSelection != null) ServerActionRequested?.Invoke(this, ServerAction.Paste);
+            else ActiveView?.InvokeBackgroundVerb("paste");
+        }, false);
         AddCommand("\uE8AC", "Rename", "F2", Rename, true);
         AddCommand("\uE74D", "Delete", "Del", () => ActiveView?.InvokeSelectionVerb("delete"), true);
         commands.Items.Add(new ToolStripSeparator());
@@ -77,10 +81,11 @@ public sealed partial class ExplorerPane
             else if (e.KeyCode == Keys.Enter) { ApplyFilter(); FocusFiles(); e.SuppressKeyPress = true; }
         };
         filterTimer.Tick += (_, _) => ApplyFilter();
-        Theme.ThemeCue(filter.TextBox, () => text.T("Filter this folder"));
+        Theme.ThemeCue(filter.TextBox, () => text.T(ActiveRemote != null ? "Search folder" : filter.Width < 125 * DeviceDpi / 96 ? "Filter" : "Filter this folder"));
         languageBindings.Add(() => filter.ToolTipText = text.T("Filter this folder (Ctrl+F)"));
         languageBindings.Add(SetFilterCue);
         commands.Items.Add(filter);
+        ConfigureTransfers();
         foreach (var (button, name, tip) in new[]
         {
             (redoClose, "Redo close", "Redo tab close in this pane"),
@@ -230,20 +235,23 @@ public sealed partial class ExplorerPane
         comfortableRows = comfortable;
         this.highlightSortedColumn = highlightSortedColumn;
         foreach (var tab in tabs)
+        {
             tab.Host?.SetDetailsAppearance(separators, comfortable, highlightSortedColumn);
+            tab.Remote?.SetDetailsAppearance(separators, comfortable);
+        }
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     internal void SetCommandBarVisible(bool visible)
     {
         commandBarVisible = visible;
-        commands.Visible = visible;
+        commands.Visible = visible && ActiveRemote is not { ShowFileCommands: false };
         if (!visible && commands.ContainsFocus) FocusFiles();
     }
 
     internal void FocusFolderFilter()
     {
-        if (ActiveView is null) return;
+        if (ActiveTab?.View is null || ActiveRemote is { CanTransfer: false }) return;
         if (commands.Visible && filter.Available)
         {
             filter.Focus();
@@ -258,7 +266,7 @@ public sealed partial class ExplorerPane
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12), Font = Font
         };
         var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Fill };
-        var input = new TextBox { Width = 280, Text = ActiveView.FilterText, AccessibleName = "Folder filter input" };
+        var input = new TextBox { Width = 280, Text = filter.Text, AccessibleName = "Folder filter input" };
         var ok = new Button { Text = text.T("Apply"), DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = text.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
         layout.Controls.Add(input, 0, 0);
@@ -282,6 +290,11 @@ public sealed partial class ExplorerPane
     {
         filterTimer.Stop();
         ActiveView?.SetFilter(filter.Text);
+        if (ActiveRemote is { } browser)
+        {
+            browser.SetFilter(filter.Text);
+            RenderItemCount();
+        }
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string FilterBoxText { get => filter.Text; set => filter.Text = value; }
@@ -289,16 +302,27 @@ public sealed partial class ExplorerPane
     private void UpdateCommands(bool locationChanged = false)
     {
         var view = ActiveView;
+        if (locationChanged)
+        {
+            UpdateServerCommands();
+            SetCommandBarVisible(commandBarVisible);
+        }
         int count = view?.SelectionCount ?? 0;
         foreach (var item in selectionCommands) item.Enabled = count > 0;
         foreach (ToolStripItem item in commands.Items)
             if (!selectionCommands.Contains(item) && item != undoClose && item != redoClose)
                 item.Enabled = view is not null || item == compare || item == viewMenu;
+        if (ActiveRemote is { } browser)
+        {
+            filter.Enabled = findHere.Enabled = serverFiles.Enabled = browser.CanTransfer;
+            upload.Enabled = browser.CanTransfer && !browser.InTrash;
+            UpdateDownload();
+        }
         if (locationChanged || (count != 1 && archivePath is not null && !BrowsingArchive(CurrentPath, archivePath)))
             SetExtractSource(null);
         ScheduleSelectionSummary();
         filterTimer.Stop();
-        string active = view?.FilterText ?? "";
+        string active = view?.FilterText ?? ActiveRemote?.FilterText ?? "";
         if (filter.Text.Trim() != active) filter.Text = active;
     }
 
@@ -372,11 +396,18 @@ public sealed partial class ExplorerPane
     private void FitFilter()
     {
         int Scaled(int value) => (int)Math.Round(value * commands.DeviceDpi / 96d);
+        if (download.Available && ActiveRemote is { } browser) FitTransfers(browser);
         undoClose.Size = redoClose.Size = new Size(Scaled(24), Scaled(28));
         filter.Margin = new Padding(Scaled(30), Scaled(6), Scaled(12), Scaled(5)); // room for the magnifier and rounded edge
-        int used = commands.Padding.Horizontal + 8;
+        // Measure commands at their strip width even when they currently live in the overflow menu.
+        bool transfers = download.Available;
+        int used = commands.Padding.Horizontal + Scaled(transfers ? 10 : 8);
         foreach (ToolStripItem item in commands.Items)
-            if (item != filter && item != extract && item.Available) used += item.Width + item.Margin.Horizontal;
+        {
+            if (item == filter || item == extract || item == findHere || !item.Available) continue;
+            int width = item.AutoSize ? item.GetPreferredSize(Size.Empty).Width : item.Width;
+            used += width + item.Margin.Horizontal;
+        }
         int room = commands.DisplayRectangle.Width - used - filter.Margin.Horizontal;
         if (extract.Available)
         {
@@ -384,11 +415,14 @@ public sealed partial class ExplorerPane
             extract.Fit(room - Scaled(100), Scaled(26), Scaled(28));
             room -= extract.Width;
         }
-        filter.Visible = room >= 70;
-        if (filter.Visible) filter.Width = Math.Min(220, room);
+        // Keep the magnifier on the strip; less important commands can move to overflow.
+        filter.Available = room >= Scaled(transfers ? 84 : 70);
+        findHere.Available = !filter.Available;
+        if (filter.Available) filter.Width = Math.Min(Scaled(220), room);
         // Width changes can reveal the filter while the strip is already laying out. Finish its new
         // preferred height now so the next browser resize does not shift the file list a second time.
         int height = commands.GetPreferredSize(new Size(commands.Width, 0)).Height;
+        if (transfers) height = Math.Max(height, Scaled(31));
         if (commands.Height != height) commands.Height = height;
     }
 

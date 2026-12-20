@@ -160,7 +160,7 @@ public sealed partial class ExplorerPane
 
     private void DuplicateTab(FolderTab original)
     {
-        if (original.Host is { } host) InsertRelatedTab(original, host.LocationPath);
+        if (original.Location is { } path) InsertRelatedTab(original, path);
     }
 
     private void InsertRelatedTab(FolderTab original, string path)
@@ -254,7 +254,7 @@ public sealed partial class ExplorerPane
         SuppressSavedGroupSync = true;
         int selected = ActiveTab is { } active ? members.ToList().IndexOf(active) : -1;
         var snapshot = remember ? new ClosedGroup(group.Name, group.Color,
-            members.Select(tab => tab.Host?.LocationPath).ToArray(), Math.Max(0, selected), group.SavedId) : null;
+            members.Select(tab => tab.Location).ToArray(), Math.Max(0, selected), group.SavedId) : null;
         try
         {
             if (selected >= 0)
@@ -263,7 +263,7 @@ public sealed partial class ExplorerPane
                 if (next >= 0) SelectTab(next);
                 else
                 {
-                    ActiveView?.Hide();
+                    ActiveTab?.View?.Hide();
                     selectedIndex = -1;
                 }
             }
@@ -375,7 +375,7 @@ public sealed partial class ExplorerPane
     {
         var normalized = SessionStore.Normalize(new SessionState
         {
-            Panes = [new PaneState { Tabs = tabs.Select(tab => tab.Host?.LocationPath ?? "").ToList(), Groups = saved ?? [] }]
+            Panes = [new PaneState { Tabs = tabs.Select(tab => tab.Location ?? "").ToList(), Groups = saved ?? [] }]
         }).Panes[0];
         foreach (var entry in normalized.Groups)
         {

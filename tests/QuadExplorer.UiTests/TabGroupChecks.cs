@@ -322,7 +322,9 @@ internal static partial class Program
             && pane.TabButtons.Where(button => button.Available).All(button => button.Bounds.Right <= plus.Bounds.Left),
             "chips do not push selected tabs, new-tab or all-tabs buttons beyond the strip");
         TgContiguous(pane, "overflow and expansion");
-        form.Size = new Size(1400, 900);
+        // The next scenarios drag between two panes. Each target strip must have
+        // room for three 90-DIP tabs, the group label and the strip controls.
+        form.Width = Math.Max(1400, form.LogicalToDeviceUnits(1140));
     }
 
 

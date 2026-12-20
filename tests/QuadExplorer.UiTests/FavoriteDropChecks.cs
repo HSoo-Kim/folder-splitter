@@ -169,6 +169,12 @@ internal static partial class Program
                 return result ?? throw new InvalidOperationException("Moving a pressed favorite past the drag threshold did not start a drag.");
             }
 
+            // The available area depends on the DPI, shortcuts and the number of
+            // servers. Exercise edge scrolling with real overflow at every scale.
+            Console.WriteLine($"FAVORITE_BOUNDS form={form.Height} tree={form.FolderTreeVisible} list={list.ClientSize.Height} item={list.ItemHeight} rows={list.Items.Count}");
+            Check(list.ClientSize.Height >= list.ItemHeight, "Favorites shows at least one full row alongside the other sidebar sections");
+            int originalLimit = list.MaximumSize.Height;
+            list.MaximumSize = new Size(list.MaximumSize.Width, 3 * list.ItemHeight);
             list.TopIndex = 0;
             int scrollable = list.TopIndex;
             Drag(0, list, list.PointToScreen(new Point(list.Width / 2, list.ClientSize.Height - 3)), drop: false);
@@ -176,6 +182,7 @@ internal static partial class Program
                 && form.FavoritePaths.SequenceEqual(folders),
                 "holding a reordering drag at the bottom edge of a long list scrolls it by one row");
             // Give the list room for every row, so each gesture below addresses visible rows only.
+            list.MaximumSize = new Size(list.MaximumSize.Width, originalLimit);
             form.SetFolderTreeVisible(false);
             int missing = (list.Items.Count + 1) * list.ItemHeight - list.ClientSize.Height;
             if (missing > 0) form.Height += missing;

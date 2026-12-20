@@ -118,8 +118,7 @@ internal sealed class TabDockOverlay : Form
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
     }
 
-    internal static void PaintStripFeedback(Graphics graphics, TabDropPlan plan, Point origin, bool highlightGroup,
-        bool paintGhost = true)
+    internal static void PaintStripFeedback(Graphics graphics, TabDropPlan plan, Point origin, bool highlightGroup)
     {
         Rectangle Local(Rectangle screen) => new(screen.X - origin.X, screen.Y - origin.Y, screen.Width, screen.Height);
         Color color = plan.MarkerColor;
@@ -152,7 +151,7 @@ internal sealed class TabDockOverlay : Form
                     }
                 }
             }
-            if (paintGhost) PaintStripGhost(graphics, plan, origin);
+            PaintStripGhost(graphics, plan, origin, group);
         }
         Rectangle marker = Local(plan.Preview);
         using var markerBrush = new SolidBrush(color);
@@ -166,9 +165,8 @@ internal sealed class TabDockOverlay : Form
         }
     }
 
-    internal static void PaintStripGhost(Graphics graphics, TabDropPlan plan, Point origin)
+    private static void PaintStripGhost(Graphics graphics, TabDropPlan plan, Point origin, TabGroup group)
     {
-        if (plan.JoinGroup is not { } group) return;
         var slot = new Rectangle(plan.GhostSlot.X - origin.X, plan.GhostSlot.Y - origin.Y,
             plan.GhostSlot.Width, plan.GhostSlot.Height);
         if (slot.Width <= 2 || slot.Height <= 2) return;

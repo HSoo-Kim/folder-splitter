@@ -232,6 +232,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         highlightSortedColumn = initialState.HighlightSortedColumn;
         foreach (var pane in panes)
         {
+            BindServers(pane);
             pane.SetActivePaneColor(activePaneColor);
             pane.ActivePaneColorRequested += SetActivePaneColor;
             pane.SetCommandBarVisible(showCommandBar);
@@ -444,16 +445,16 @@ public sealed partial class MainForm : Form, IMessageFilter
         BindTip(sidebarSplitter, "Drag to resize quick access; double-click to hide");
         favoritesHeader.ContextMenuStrip = favoriteMenu;
         var manage = Theme.Button("Manage...", "Manage favorites", () => favoriteMenu.Show(Cursor.Position), quiet: true);
-        manage.Dock = DockStyle.Bottom;
+        manage.Dock = DockStyle.Right;
         manage.BackColor = Theme.Canvas;
-        manage.TextAlign = ContentAlignment.MiddleLeft;
-        manage.Padding = new Padding(6, 0, 0, 0);
-        manage.AutoSize = true;
+        manage.TextAlign = ContentAlignment.MiddleRight;
+        manage.Padding = new Padding(0, 0, 6, 0);
+        manage.AutoEllipsis = true;
         BindText(manage, "Manage...");
         BindTip(manage, "Manage favorites: import, export, remove all, restore");
         var pin = Theme.Button("+  Pin folder", "Pin current folder to favorites", () => AddFavorites([Active.CurrentPath]), 152, quiet: true);
-        pin.Dock = DockStyle.Bottom;
-        pin.Height = 36;
+        pin.Dock = DockStyle.Fill;
+        pin.AutoEllipsis = true;
         pin.BackColor = Theme.Canvas;
         pin.TextAlign = ContentAlignment.MiddleLeft;
         pin.Padding = new Padding(6, 0, 0, 0);
@@ -461,9 +462,20 @@ public sealed partial class MainForm : Form, IMessageFilter
         BindTip(pin, "Pin current folder to favorites (Ctrl+D)");
         sidebar.Controls.Add(favoritePlaces);
         sidebar.Controls.Add(favoritesHeader);
+        InitializeServers();
         sidebar.Controls.Add(places);
-        sidebar.Controls.Add(pin);
-        sidebar.Controls.Add(manage);
+        var favoriteActions = new Panel { Dock = DockStyle.Bottom, Height = 34 };
+        favoriteActions.Controls.Add(pin);
+        favoriteActions.Controls.Add(manage);
+        void FitFavoriteActions()
+        {
+            int preferred = TextRenderer.MeasureText(manage.Text, manage.Font).Width + 12 * DeviceDpi / 96;
+            manage.Width = Math.Min(preferred, favoriteActions.ClientSize.Width * 2 / 5);
+        }
+        favoriteActions.Resize += (_, _) => FitFavoriteActions();
+        manage.TextChanged += (_, _) => FitFavoriteActions();
+        manage.FontChanged += (_, _) => FitFavoriteActions();
+        sidebar.Controls.Add(favoriteActions);
         InitializeFavoriteDrops(favoritePlaces, favoritesHeader, pin);
         sidebar.Controls.Add(sideTitle);
         InitializeSavedGroupsSidebar();
@@ -1237,11 +1249,12 @@ public sealed partial class MainForm : Form, IMessageFilter
             void Collect(Control control)
             {
                 if (control.BackColor == Theme.Canvas) sidebarSurfaces.Add(control);
-                foreach (Control child in control.Controls) if (child is not QuadExplorer.FolderTree) Collect(child);
+                foreach (Control child in control.Controls) if (child is not QuadExplorer.FolderTree && child != serverPanel) Collect(child);
             }
             Collect(sidebar);
         }
         foreach (var control in sidebarSurfaces) control.BackColor = Theme.Sidebar;
+        RefreshServers();
         foreach (var pane in panes) pane.RefreshTheme();
         folderTree.RefreshTheme();
         previewPane.ApplyColors();
@@ -1273,6 +1286,11 @@ public sealed partial class MainForm : Form, IMessageFilter
     internal void TransferSelection(bool move)
     {
         var source = Active;
+        if (source.ActiveRemote != null || OtherPane()?.ActiveRemote != null)
+        {
+            CopyBetweenLocations(source, OtherPane(), move);
+            return;
+        }
         if (source.ActiveView is not { } view) return;
         // The recent list is not a folder: files copied into the Recent folder would never show up there.
         if (OtherPane() is not { ActiveView: { } destinationView } target || !Directory.Exists(destinationView.LocationPath)
@@ -1332,7 +1350,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     {
         var source = Active;
         string path = source.CurrentPath;
-        if (path.Length == 0 || source.ActiveView is null) { source.SetLocalizedStatus("Open a folder first."); return; }
+        if (path.Length == 0) { source.SetLocalizedStatus("Open a folder first."); return; }
         if (OtherPane() is not { } target) { source.SetLocalizedStatus("There is no other pane. Choose 2, 3 or 4 panes first."); return; }
         int number = target.PaneNumber;
         switch (target.ShowFolder(path))
@@ -1850,13 +1868,16 @@ public sealed partial class MainForm : Form, IMessageFilter
     {
         double scale = DeviceDpi / 96d;
         double height = sidebar.ClientSize.Height / scale;
-        // Rows follow the screen scale; quick access is as tall as its items, within a third of the sidebar.
+        // If the last shortcut fits with one extra row, keep it reachable without
+        // scrolling. A short window still reserves room for favorites and the tree.
         int row = (int)Math.Round(28 * scale);
         if (places.ItemHeight != row) places.ItemHeight = row;
         if (favoritePlaces.ItemHeight != row) favoritePlaces.ItemHeight = row;
-        places.Height = Math.Min(Math.Max(1, places.Items.Count) * row, (int)Math.Round(Math.Clamp(height / 3, 108, 256) * scale));
+        int limit = (int)Math.Round(Math.Clamp(height / 3, 108, 256) * scale);
+        int all = Math.Max(1, places.Items.Count) * row;
+        places.Height = all <= limit + row && !showFolderTree && !savedGroupsPanel.Visible ? all : Math.Min(all, limit);
         double tree = folderTreeHeight > 0 ? folderTreeHeight : Math.Clamp(height / 3, 120, 280);
-        double room = Math.Max(80, height - places.Height / scale - 200);
+        double room = Math.Max(80, height - (places.Height + serverPanel.Height) / scale - 200);
         treePanel.Height = treeHeader.Height + (showFolderTree ? (int)Math.Round(Math.Clamp(tree, 80, room) * scale) : 0);
         treeSplitter.MinSize = treeHeader.Height + (int)Math.Round(80 * scale);
         treeSplitter.MinExtra = (int)Math.Round(60 * scale);
@@ -1864,7 +1885,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private async void SyncTree()
     {
-        if (!IsDisposed && showFolderTree && folderTree.Visible)
+        if (!IsDisposed && showFolderTree && folderTree.Visible && Active.ActiveRemote == null)
             await folderTree.FollowPathAsync(Active.CurrentPath);
     }
 
@@ -2045,6 +2066,11 @@ public sealed partial class MainForm : Form, IMessageFilter
         foreach (string path in paths)
         {
             if (string.IsNullOrWhiteSpace(path)) continue;
+            if (SftpPath.HasScheme(path))
+            {
+                Active.SetLocalizedStatus("Right-click the server tab to pin it.");
+                return;
+            }
             if (favorites.FirstOrDefault(favorite => StringComparer.OrdinalIgnoreCase.Equals(favorite, path)) is { } existing)
             {
                 reveal = existing;
@@ -2399,6 +2425,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         if (index != activePane) previousPane = activePane;
         activePane = index;
         for (int i = 0; i < panes.Length; i++) panes[i].SetActive(i == index);
+        UpdateServerTargets();
         if (ready) SyncTree();
         SchedulePreview();
         ScheduleSave();
@@ -2823,7 +2850,7 @@ public sealed partial class MainForm : Form, IMessageFilter
             if (target < 0) return false;
             int button = (int)(((long)m.WParam >> 16) & 0xFFFF);
             if (m.Msg == 0x20C && button is 1 or 2)
-                panes[visiblePanes[target]].ActiveView?.Travel(button == 1 ? 0x4000u : 0x8000u);
+                panes[visiblePanes[target]].Travel(button == 1 ? 0x4000u : 0x8000u);
             return button is 1 or 2;
         }
         // Keep editor input with the Shell before browser or tab-group shortcuts can consume it.
@@ -2834,6 +2861,11 @@ public sealed partial class MainForm : Form, IMessageFilter
             Keys key = (Keys)(int)m.WParam | ModifierKeys;
             if (key != (Keys.Alt | Keys.P) && key != (Keys.Control | Keys.Shift | Keys.F11) &&
                 (previewWindow?.ContainsFocus == true || ShellNative.IsChild(previewPane.Handle, m.HWnd))) return false;
+            if (key == (Keys.Control | Keys.V) && Active.ActiveView is { ContainsFocus: true } && Servers.ClipboardSelection != null)
+            {
+                PasteServerSelection(Active);
+                return true;
+            }
             if (Active.HandleTabStripKey(key)) return true;
             if (!AltGrDown(key) && HandleShortcut(key)) return true;
         }
@@ -3100,10 +3132,11 @@ public sealed partial class MainForm : Form, IMessageFilter
             case Keys.Alt | Keys.D3: FocusPane(2); break;
             case Keys.Alt | Keys.D4: FocusPane(3); break;
             case Keys.Control | Keys.Alt | Keys.O: OpenFolderInOtherPane(); break;
-            case Keys.F5: Active.ActiveView?.RefreshFolder(); break;
-            case Keys.Alt | Keys.Left: Active.ActiveView?.Travel(0x4000); break;
-            case Keys.Alt | Keys.Right: Active.ActiveView?.Travel(0x8000); break;
-            case Keys.Alt | Keys.Up: Active.ActiveView?.Travel(0x2000); break;
+            case Keys.F5: Active.RefreshFolder(); break;
+            case Keys.Control | Keys.K: ShowServers(Active); break;
+            case Keys.Alt | Keys.Left: Active.Travel(0x4000); break;
+            case Keys.Alt | Keys.Right: Active.Travel(0x8000); break;
+            case Keys.Alt | Keys.Up: Active.Travel(0x2000); break;
             case Keys.F1: ShowHelp(); break;
             default: return false;
         }
@@ -3136,6 +3169,9 @@ public sealed partial class MainForm : Form, IMessageFilter
             previewTimer.Dispose();
             toolbarHideTimer.Dispose();
             toolbarRevealTimer.Dispose();
+            application.Search.SiteChanged -= ServerListChanged;
+            serverMenu.Dispose();
+            serverMarks.Dispose();
             tips.Dispose();
             places.ContextMenuStrip?.Dispose();
             favoritePlaces.ContextMenuStrip?.Dispose();
@@ -3217,6 +3253,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         {
             if (previous?.ActivePaneColor != state.ActivePaneColor) pane.SetActivePaneColor(state.ActivePaneColor);
             if (commandsChanged) pane.SetCommandBarVisible(showCommandBar);
+            if (previous?.ShowServerDotfiles != state.ShowServerDotfiles) pane.SetServerDotfiles(state.ShowServerDotfiles);
             if (detailsChanged) pane.SetDetailsAppearance(showVerticalSeparators, comfortableRows, highlightSortedColumn);
             if (languageChanged) pane.RefreshLanguage();
         }

@@ -332,8 +332,10 @@ internal static partial class Program
         pane.Dock = DockStyle.None;
         try
         {
-            // Collapsed list-button reservation while all ordinary tabs still fit (no overflow).
-            pane.Width = 650;
+            // Compare equal logical widths: at 200% three 90-DIP tabs and the
+            // controls alone need more than the old 650 physical pixels.
+            int normalWidth = pane.LogicalToDeviceUnits(520);
+            pane.Width = normalWidth;
             pane.PerformLayout();
             Check(pane.TabList.Available && pane.Tabs.Where(tab => tab.Group is null).All(tab => tab.Button.Available)
                 && pane.TabStrip.Items.Cast<ToolStripItem>().Where(item => item.Available)
@@ -342,7 +344,7 @@ internal static partial class Program
             pane.RenameGroup(group, "Research研究日本語" + new string('W', 40));
             // Reveal the chip's adjacent outside tab; unrelated overflow tabs may legitimately hide it.
             pane.SelectTab(2, focus: false);
-            pane.Width = 260;
+            pane.Width = pane.LogicalToDeviceUnits(208);
             pane.PerformLayout();
             await NativeAppearanceDispatch(form);
             var chip = TgChip(pane, group);
@@ -352,14 +354,31 @@ internal static partial class Program
                     $"{item.GetType().Name}:{item.Bounds}:{item.Available}:{item.Placement}")));
             Check(group.Name.Length == 40 && chip.Available && chip.Placement == ToolStripItemPlacement.Main
                 && pane.TabStrip.ClientRectangle.Contains(chip.Bounds) && pane.TabList.Available,
-                "260px pane keeps a forty-character collapsed chip and all-tabs control visible and inside the strip");
+                "208-DIP pane keeps a forty-character collapsed chip and all-tabs control visible and inside the strip");
             using (var image = new Bitmap(pane.Width, pane.Height))
             {
                 pane.DrawToBitmap(image, pane.ClientRectangle);
-                TgSave(image, Path.Combine(TgPolishOutput(), "260px-long-collapsed-group.png"));
+                TgSave(image, Path.Combine(TgPolishOutput(), "208dip-long-collapsed-group.png"));
             }
+            // Check a fixed physical width as well: the close target must not
+            // consume the entire active tab, even on a 200% display.
+            pane.Width = 260;
+            pane.PerformLayout();
+            await NativeAppearanceDispatch(form);
+            var active = pane.ActiveTab!.Button;
+            Check(group.Name.Length == 40 && chip.Available && chip.Placement == ToolStripItemPlacement.Main
+                && pane.TabStrip.ClientRectangle.Contains(chip.Bounds) && pane.TabList.Available,
+                "260px pane keeps a forty-character collapsed chip and all-tabs control visible and inside the strip");
+            Check(active.Available && active.CloseBounds.Left >= pane.TabStrip.ImageScalingSize.Width
+                && (active.Width >= pane.LogicalToDeviceUnits(70) || active.Text == "")
+                && pane.TabStrip.Items.Cast<ToolStripItem>().Where(item => item.Available)
+                    .All(item => pane.TabStrip.ClientRectangle.Contains(item.Bounds))
+                && pane.GroupMembers(group).All(tab => TgTabListEntry(pane, tab).Enabled),
+                "260px pane retains a clickable active tab and complete all-tabs access");
+            using (var narrow = TgPrintStrip(pane.TabStrip))
+                TgSave(narrow, Path.Combine(TgPolishOutput(), "260px-long-collapsed-group.png"));
             Font original = pane.TabStrip.Font;
-            pane.Width = 650;
+            pane.Width = normalWidth;
             foreach (int dpi in new[] { 144, 192 })
             {
                 // Final-font metric coverage, not a claim of a physical monitor DPI transition.

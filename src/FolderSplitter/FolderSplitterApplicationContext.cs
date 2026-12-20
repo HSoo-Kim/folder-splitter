@@ -37,7 +37,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
     internal string SessionPath { get; }
     internal SessionState State { get; private set; }
     internal bool HasSavedSession { get; }
-    internal IPathSearchBackend? Search { get; }
+    internal SftpWorkspace Search { get; }
     internal List<string> Favorites { get; }
     internal List<string> DeletedFavorites { get; }
     internal List<Workspace> Workspaces { get; }
@@ -77,10 +77,11 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         registeredWindows = windows.AsReadOnly();
         SessionPath = sessionPath;
         HasSavedSession = File.Exists(sessionPath);
-        Search = search;
+        Search = new(sessionPath, search);
         this.treeRoots = treeRoots;
         this.latestRelease = latestRelease;
         State = SessionStore.Load(sessionPath);
+        Search.ShowDotfiles = State.ShowServerDotfiles;
         publishedState = State;
         text = new UiText(State.Language);
         Favorites = [.. State.Favorites];
@@ -205,7 +206,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         var paths = new string?[members.Count];
         for (int i = 0; i < members.Count; i++)
         {
-            paths[i] = members[i].Host?.LocationPath;
+            paths[i] = members[i].Location;
             if (members[i] == pane.ActiveTab) selected = i;
         }
         if (selected < 0) selected = Math.Clamp(group.LastSelectedMember, 0, members.Count - 1);
@@ -312,7 +313,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
     private static SavedTabGroup SnapshotSavedGroup(ExplorerPane pane, TabGroup group, string id) => new()
     {
         Id = id, Name = group.Name, Color = group.Color.ToString(),
-        Paths = pane.GroupMembers(group).Select(tab => tab.Host?.LocationPath)
+        Paths = pane.GroupMembers(group).Select(tab => tab.Location)
             .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!).ToList()
     };
 
@@ -491,6 +492,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
                 catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
             }
             if (theme) ApplyPalette();
+            Search.ShowDotfiles = State.ShowServerDotfiles;
             foreach (var window in windows.ToArray()) window.RefreshSharedSettings(publishedState, theme);
             RefreshTray();
             publishedState = State;
@@ -611,8 +613,16 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         }
     }
 
+    private bool FinishServerEditsFirst()
+    {
+        if (Search.Editors.Count == 0) return false;
+        Search.Editors.Values.First().Reveal(finishRequested: true);
+        return true;
+    }
+
     private bool CanClose(MainForm owner)
     {
+        if (FinishServerEditsFirst()) return false;
         if (!FileOperations.InProgress) return true;
         owner.Summon();
         MessageBox.Show(owner, text.T("A file operation is still in progress. Wait for it to finish or cancel it before exiting."),
@@ -739,6 +749,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         if (AvailableUpdate is not { } update || Updating) return;
         if (!State.AutoUpdate || update.PackageUrl is null || update.PackageSha256 is null || UpdateExecutablePath() is not { } exe)
         { OpenReleasePage(update, owner); return; }
+        if (FinishServerEditsFirst()) return;
         if (FileOperations.InProgress) { owner.SetApplicationStatus("Wait for the file operation to finish or cancel it before restarting or updating."); return; }
         Updating = true;
         PublishUpdateProgress(new(UpdateStage.Downloading));
@@ -757,7 +768,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         }
         if (disposed || LastActiveWindow is null) return;
         if (owner.IsDisposed) owner = LastActiveWindow;
-        if (FileOperations.InProgress)
+        if (FinishServerEditsFirst() || FileOperations.InProgress)
         {
             Updating = false;
             CurrentUpdateProgress = null;
@@ -837,6 +848,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
     internal void RestartApplication(MainForm owner)
     {
         if (restarting || Updating) return;
+        if (FinishServerEditsFirst()) return;
         if (FileOperations.InProgress) { owner.SetApplicationStatus("Wait for the file operation to finish or cancel it before restarting or updating."); return; }
         if (!SaveSession()) return;
         if (!Launch(Environment.ProcessPath!, RestartArguments())) { owner.SetApplicationStatus("Could not restart Folder Splitter."); return; }
@@ -858,7 +870,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
 
     private void CheckMemory()
     {
-        if (restarting || Updating || State.AutoRestartMemory == 0 || FileOperations.InProgress) return;
+        if (restarting || Updating || State.AutoRestartMemory == 0 || FileOperations.InProgress || Search.Editors.Count != 0) return;
         using var process = Process.GetCurrentProcess();
         long current = process.PrivateMemorySize64;
         var uptime = DateTime.UtcNow - startedAt;
@@ -889,7 +901,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
             trayIcon.Dispose();
             foreach (var window in windows.ToArray()) window.Dispose();
             windows.Clear();
-            Search?.Dispose();
+            Search.Dispose();
             cancellation.Dispose();
             icon.Dispose();
         }

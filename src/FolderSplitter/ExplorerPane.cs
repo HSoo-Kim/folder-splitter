@@ -21,6 +21,8 @@ public sealed partial class ExplorerPane : UserControl
     {
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal string FolderName { get; set; } = "";
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal string? CompactText { get; set; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -30,6 +32,8 @@ public sealed partial class ExplorerPane : UserControl
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
             const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter
                 | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
+            string caption = CompactText is { } compact && TextRenderer.MeasureText(e.Graphics, Text, Font,
+                new Size(int.MaxValue, bounds.Height), flags).Width > bounds.Width ? compact : Text;
             int width = Math.Min(bounds.Width / 2,
                 TextRenderer.MeasureText(e.Graphics, FolderName, Font, new Size(int.MaxValue, bounds.Height), flags).Width);
             var folderBounds = new Rectangle(bounds.Location, new Size(width, bounds.Height));
@@ -38,13 +42,16 @@ public sealed partial class ExplorerPane : UserControl
             TextRenderer.DrawText(e.Graphics, FolderName, Font, folderBounds, folderColor, flags | TextFormatFlags.EndEllipsis);
             bounds.X += width;
             bounds.Width -= width;
-            TextRenderer.DrawText(e.Graphics, Text[FolderName.Length..], Font, bounds, ForeColor, flags | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, caption[FolderName.Length..], Font, bounds, ForeColor, flags | TextFormatFlags.EndEllipsis);
         }
     }
 
     internal sealed class FolderTab(FolderTabButton button)
     {
         public ShellViewHost? Host { get; set; }
+        internal SftpBrowser? Remote { get; set; }
+        internal Control? View => (Control?)Host ?? Remote;
+        internal string? Location => Host?.LocationPath ?? Remote?.LocationPath.ToString();
         public FolderTabButton Button { get; } = button;
         public TabGroup? Group { get; set; }
         public bool Pinned { get => Button.Pinned; set => Button.Pinned = value; }
@@ -67,6 +74,7 @@ public sealed partial class ExplorerPane : UserControl
         ForeColor = Theme.Muted, BackColor = Color.White, Padding = new Padding(20)
     };
     private readonly TextBox address;
+    private readonly Button choose, forward;
     private readonly PaneStatusLabel status;
     private readonly Panel activeLine;
     private readonly ToolTip tips = new() { ShowAlways = true, AutoPopDelay = 10000 };
@@ -107,7 +115,7 @@ public sealed partial class ExplorerPane : UserControl
     public int TabCount => tabs.Count;
     internal FolderTab? ActiveTab => selectedIndex >= 0 ? tabs[selectedIndex] : null;
     public ShellViewHost? ActiveView => selectedIndex >= 0 ? tabs[selectedIndex].Host : null;
-    public string CurrentPath => ActiveView?.LocationPath ?? "";
+    public string CurrentPath => ActiveTab?.Location ?? "";
     internal IEnumerable<string> RecentPaths => ClosedPaths().Take(4);
     internal bool CanReopenTab => closedTabs.TryPeek(out var entry) && tabs.Count + entry.Count <= 32;
     internal TabGroup? LastReopenedGroup { get; private set; }
@@ -134,9 +142,15 @@ public sealed partial class ExplorerPane : UserControl
         this.text = text ?? new UiText();
         this.search = search;
         this.searchRoots = searchRoots;
-        candidates = new AddressCandidates(number);
+        candidates = new AddressCandidates(number, text: this.text);
+        if (Servers != null) Servers.SiteChanged += SiteChanged;
         candidates.Chosen += OpenCandidate;
-        candidates.OpenInTabRequested += (hit, foreground) => { CloseCandidates(); OpenPathsInNewTabs([hit.FullPath], foreground); };
+        candidates.OpenInTabRequested += (hit, foreground) =>
+        {
+            CloseCandidates();
+            if (SftpPath.TryParse(hit.FullPath, out var remote)) OpenServerHit(remote, hit.IsDirectory, foreground);
+            else OpenPathsInNewTabs([hit.FullPath], foreground);
+        };
         candidates.MoreRequested += ShowMoreCandidates;
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); await QueryCandidates(); };
         if (search is not null) search.IndexChanged += SearchIndexChanged;
@@ -152,19 +166,19 @@ public sealed partial class ExplorerPane : UserControl
         var navigation = new TableLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 7, RowCount = 1,
+            ColumnCount = 8, RowCount = 1,
             Padding = new Padding(5, 4, 5, 4), BackColor = Color.White
         };
-        for (int i = 0; i < 3; i++) navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < 4; i++) navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var back = AddButton(navigation, 0, "\uE72B", "Back (Alt+Left)", () => ActiveView?.Travel(0x4000));
-        var forward = AddButton(navigation, 1, "\uE72A", "Forward (Alt+Right)", () => ActiveView?.Travel(0x8000));
+        var back = AddButton(navigation, 0, "\uE72B", "Back (Alt+Left)", () => Travel(0x4000));
+        forward = AddButton(navigation, 1, "\uE72A", "Forward (Alt+Right)", () => Travel(0x8000));
         foreach (var travel in new[] { back, forward })
             travel.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowRecentLocations(travel); };
-        AddButton(navigation, 2, "\uE74A", "Up (Alt+Up)", () => ActiveView?.Travel(0x2000));
+        AddButton(navigation, 2, "\uE74A", "Up (Alt+Up)", () => Travel(0x2000));
         address = new TextBox
         {
             Dock = DockStyle.Fill, Margin = new Padding(12, 9, 10, 8),
@@ -199,7 +213,8 @@ public sealed partial class ExplorerPane : UserControl
             }
             else if (e.KeyCode == Keys.Tab) CloseCandidates();
         };
-        navigation.Controls.Add(address, 3, 0);
+        navigation.Controls.Add(sourceLabel, 3, 0);
+        navigation.Controls.Add(address, 4, 0);
         // The address box is drawn as the same rounded field as the folder search box.
         navigation.Paint += (_, e) => Theme.PaintField(e.Graphics,
             Rectangle.Inflate(address.Bounds, (int)Math.Round(7 * DeviceDpi / 96d), (int)Math.Round(5 * DeviceDpi / 96d)), address.Focused, DeviceDpi);
@@ -234,14 +249,29 @@ public sealed partial class ExplorerPane : UserControl
         go.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         go.Padding = new Padding(5);
         BindTip(go, "Go to typed address (Enter)");
-        navigation.Controls.Add(go, 4, 0);
-        AddButton(navigation, 5, "\uE838", "Choose folder", ChooseFolder);
-        AddButton(navigation, 6, "\uE713", "Pane options", ShowOptions);
+        navigation.Controls.Add(go, 5, 0);
+        choose = AddButton(navigation, 6, "\uE838", "Choose folder", () =>
+        {
+            if (ActiveRemote == null) ChooseFolder();
+            else RefreshFolder();
+        });
+        AddButton(navigation, 7, "\uE713", "Pane options", ShowOptions);
+        navigation.SizeChanged += (_, _) =>
+        {
+            // Keep the address usable in a narrow split. Enter still submits a typed address.
+            int width = navigation.ClientSize.Width * 96 / navigation.DeviceDpi;
+            go.Visible = width >= 435;
+            FitNavigation(width);
+            int pad = (width < 355 ? 2 : 5) * navigation.DeviceDpi / 96;
+            foreach (Control control in navigation.Controls)
+                if (control is Button button && button.Padding.Horizontal != pad * 2)
+                    button.Padding = new Padding(pad, button.Padding.Top, pad, button.Padding.Bottom);
+        };
 
         newTab = new ToolStripButton("\uE710")
         {
             Font = new Font(Theme.IconFont, 9),
-            AutoSize = false, Width = 30, Margin = new Padding(12, 1, 0, 2), // gap keeps it away from the last tab's close button
+            AutoSize = false, Width = 30, Margin = new Padding(NewTabGap, 1, 0, 2),
             AccessibleName = $"Pane {number} new tab", ToolTipText = this.text.T("New tab (Ctrl+T)"),
             Overflow = ToolStripItemOverflow.Never
         };
@@ -329,21 +359,31 @@ public sealed partial class ExplorerPane : UserControl
         bool rooted = SearchQuery.IsRootedInput(address.Text);
         bool enabled = search is { IsAvailable: true };
         RefreshAddressTip();
-        var completion = !enabled || rooted ? AutoCompleteMode.SuggestAppend : AutoCompleteMode.None;
+        bool serverPath = ActiveRemote != null || SftpPath.HasScheme(address.Text) || SftpWorkspace.Scoped(address.Text, out _, out _);
+        var completion = !serverPath && (!enabled || rooted) ? AutoCompleteMode.SuggestAppend : AutoCompleteMode.None;
         if (address.AutoCompleteMode != completion && IsHandleCreated)
             BeginInvoke(() =>
             {
                 if (IsDisposed || address.IsDisposed) return;
-                var current = search is not { IsAvailable: true } || SearchQuery.IsRootedInput(address.Text)
-                    ? AutoCompleteMode.SuggestAppend : AutoCompleteMode.None;
+                var current = ActiveRemote == null && !SftpPath.HasScheme(address.Text) && !SftpWorkspace.Scoped(address.Text, out _, out _)
+                    && (search is not { IsAvailable: true } || SearchQuery.IsRootedInput(address.Text)) ? AutoCompleteMode.SuggestAppend : AutoCompleteMode.None;
                 if (address.AutoCompleteMode != current) address.AutoCompleteMode = current;
             });
-        if (!address.Focused || search is not { IsAvailable: true } || rooted || address.Text.Trim().Length < 2) return;
+        if (!address.Focused || rooted || address.Text.Trim().Length < 2 || SftpPath.HasScheme(address.Text)) return;
+        bool scoped = SftpWorkspace.Scoped(address.Text, out string alias, out string term) && Servers != null;
+        if (scoped)
+        {
+            string? notice = SearchNotice(alias, term);
+            if (notice != null) { candidates.Present(address, [], notice); return; }
+        }
+        if (search is not { IsAvailable: true }) return;
         if (!search.IsReady)
         {
             candidates.Present(address, [], text.T("Building search index..."));
             CandidatesUpdated?.Invoke(this, EventArgs.Empty);
         }
+        // Explicit server queries only read the bounded in-memory snapshot, never the local backend.
+        searchTimer.Interval = scoped ? 25 : 50;
         searchTimer.Start();
     }
 
@@ -365,7 +405,19 @@ public sealed partial class ExplorerPane : UserControl
             var hits = await Task.Run(() => search.QueryAsync(input, roots, limit + 1, source.Token), source.Token);
             if (source.IsCancellationRequested || IsDisposed || generation != searchGeneration ||
                 address.Text != input || !address.Focused) return;
-            candidates.Present(address, hits.Take(limit).ToArray(), null, FooterFor(hits.Count > limit, limit), select);
+            var footer = FooterFor(hits.Count > limit, limit);
+            string? message = null;
+            if (SftpWorkspace.Scoped(input, out string alias, out string term))
+            {
+                if (hits.Count == 0) message = SearchNotice(alias, term) ?? text.T("No matches on {0}.", alias);
+                if (Servers?.Catalog is { } catalog && catalog.Count(alias) > 0 && catalog.Error(alias) != null)
+                {
+                    string partial = text.T("Partial index · {0:N0} items", catalog.Count(alias)) + "  ·  " + text.T("Narrow the start folder in server settings (Ctrl+K).");
+                    if (message != null) message += "  |  " + partial;
+                    else footer = footer is { } note ? (note.Kind, note.Text + "  |  " + partial) : (CandidateFooter.Limit, partial);
+                }
+            }
+            candidates.Present(address, hits.Count <= limit ? hits : hits.Take(limit).ToArray(), message, footer, select);
             CandidatesUpdated?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
@@ -412,6 +464,7 @@ public sealed partial class ExplorerPane : UserControl
             BeginInvoke(() =>
             {
                 if (IsDisposed) return;
+                if (ActiveRemote != null) RenderItemCount();
                 if (search is not { IsAvailable: true }) { CloseCandidates(); return; }
                 // Whole-volume changes must not remove a row while the user is choosing it.
                 // A text edit refreshes results; opening still checks target existence.
@@ -436,7 +489,13 @@ public sealed partial class ExplorerPane : UserControl
     private void OpenCandidate(SearchHit hit)
     {
         CloseCandidates();
-        if (hit.IsDirectory)
+        if (SftpPath.TryParse(hit.FullPath, out var location))
+        {
+            if (ActiveRemote is { } browser && SameServer(browser, location.Alias))
+                LoadServerHit(browser, location, hit.IsDirectory);
+            else OpenServerHit(location, hit.IsDirectory, foreground: true);
+        }
+        else if (hit.IsDirectory)
         {
             if (Directory.Exists(hit.FullPath)) Navigate(hit.FullPath);
             else SetLocalizedStatus("No longer available: {0}", hit.FullPath);
@@ -489,10 +548,13 @@ public sealed partial class ExplorerPane : UserControl
         foreach (var tab in tabs)
         {
             tab.Host?.RefreshLanguage();
-            tab.Button.Title = tab.Host?.DisplayName ?? text.T("New tab");
+            tab.Remote?.RefreshAppearance();
+            tab.Button.Title = tab.Remote is { } browser ? ServerTitle(browser) : tab.Host?.DisplayName ?? text.T("New tab");
         }
         LayoutTabs();
+        if (ActiveRemote?.InTrash == true) breadcrumbPath = null;
         ShowBreadcrumb();
+        RefreshSource();
         if (selectionSummary is not null) ScheduleSelectionSummary();
         tabMenu.Close();
         RenderStatus(localizedStatus is not null ? localizedStatus() : statusMessage);
@@ -505,9 +567,11 @@ public sealed partial class ExplorerPane : UserControl
         contents.BackColor = emptyHint.BackColor = status.BackColor = address.BackColor = Theme.Surface;
         emptyHint.ForeColor = status.ForeColor = Theme.Muted;
         address.ForeColor = Theme.Text;
+        RefreshSource();
         foreach (var tab in tabs)
         {
             tab.Button.ForeColor = tab == tabs.ElementAtOrDefault(selectedIndex) ? Theme.Text : Theme.Muted;
+            tab.Remote?.RefreshAppearance();
             if (tab.Host is not { } host) continue;
             if (host.IsHandleCreated) Theme.ApplyNative(host.Handle);
             host.ApplyThemeColors();
@@ -525,6 +589,8 @@ public sealed partial class ExplorerPane : UserControl
         int? insertionIndex = null)
     {
         if (tabs.Count >= 32) { SetLocalizedStatus("Maximum 32 tabs per pane. Close a tab first."); return null; }
+        if (path != null && SftpPath.HasScheme(path) && !SftpPath.TryParse(path, out _))
+        { SetLocalizedStatus("No longer available: {0}", path); return null; }
         if (group is not null && GroupMembers(group).Count >= TabGroup.MaxTabs)
         {
             SetLocalizedStatus("A group holds up to 12 tabs.");
@@ -567,6 +633,7 @@ public sealed partial class ExplorerPane : UserControl
 
     private void AttachHost(FolderTab tab, string path, bool countVisit = true)
     {
+        if (SftpPath.TryParse(path, out var location)) { AttachServer(tab, location); return; }
         if (string.IsNullOrWhiteSpace(path))
             path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string? selectFile = File.Exists(path) ? Path.GetFullPath(path) : null;
@@ -626,6 +693,9 @@ public sealed partial class ExplorerPane : UserControl
             {
                 RenderItemCount();
                 ScheduleFolderSize();
+                // A Shell refresh can restore a selection as new items arrive without a
+                // DISPID_SELECTIONCHANGED notification. Keep the transfer count in sync.
+                if (selectionSummary != null || host.SelectionCount != 0) ScheduleSelectionSummary();
             }
         };
         contents.Controls.Add(host);
@@ -643,7 +713,7 @@ public sealed partial class ExplorerPane : UserControl
         if (ActiveTab != tabs[index]) { tabOpener = null; openerRunTabs.Clear(); }
         if (tabs[index].Group is { Collapsed: true } group) group.Collapsed = false;
         if (selectedIndex >= 0 && selectedIndex < tabs.Count && selectedIndex != index &&
-            tabs[selectedIndex].Host is { } previous) previous.Visible = false;
+            tabs[selectedIndex].View is { } previous) previous.Visible = false;
         selectedIndex = index;
         if (!preserveSelection)
         {
@@ -659,13 +729,15 @@ public sealed partial class ExplorerPane : UserControl
         }
         UpdateTabSelectionAppearance();
         selectionSummary = null;
-        var current = tabs[index].Host;
+        var current = tabs[index].View;
+        RefreshSource();
         emptyHint.Visible = current is null;
         if (current is not null)
         {
             current.Visible = true;
             current.BringToFront();
-            address.Text = current.LocationPath;
+            address.Text = CurrentPath;
+            if (current is SftpBrowser remote) EnsureListing(remote);
         }
         else
         {
@@ -679,8 +751,7 @@ public sealed partial class ExplorerPane : UserControl
         if (focus)
         {
             Activated?.Invoke(this, EventArgs.Empty);
-            if (current is not null) current.FocusView();
-            else FocusAddress();
+            FocusFiles();
         }
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -700,8 +771,8 @@ public sealed partial class ExplorerPane : UserControl
         selectedIndex = active == tab || active is null ? -1 : tabs.IndexOf(active);
         if (tab.Group is not null || groupChips.Count > 0) SynchronizeGroupStrip();
         tabStrip.Items.Remove(tab.Button);
-        if (remember) RememberClosedTab(new ClosedTabEntry(tab.Host?.LocationPath, OriginalGroup: tab.Group, Pinned: tab.Pinned));
-        if (tab.Host is { } host)
+        if (remember) RememberClosedTab(new ClosedTabEntry(tab.Location, OriginalGroup: tab.Group, Pinned: tab.Pinned));
+        if (tab.View is { } host)
         {
             // Destroying the focused Shell list would leave the window without keyboard focus, so the
             // next shortcut (Ctrl+W on the now empty pane) would be dropped until the user clicked.
@@ -768,8 +839,9 @@ public sealed partial class ExplorerPane : UserControl
     {
         Activated?.Invoke(this, EventArgs.Empty);
         if (string.IsNullOrWhiteSpace(path)) return;
+        if (HandleServerAddress(path)) return;
         if (ActiveView is { } view) view.Navigate(path);
-        else if (selectedIndex >= 0 && tabs[selectedIndex].Host is null)
+        else if (selectedIndex >= 0 && tabs[selectedIndex].View is null)
         {
             AttachHost(tabs[selectedIndex], path);
             SelectTab(selectedIndex);
@@ -786,12 +858,12 @@ public sealed partial class ExplorerPane : UserControl
     {
         for (int i = 0; i < tabs.Count; i++)
         {
-            if (tabs[i].Host is not { } host
-                || !string.Equals(host.LocationPath.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
+            if (tabs[i].Remote != null ? tabs[i].Location != path :
+                !string.Equals(tabs[i].Location?.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
             SelectTab(i);
             return ShowResult.AlreadyOpen;
         }
-        if (selectedIndex >= 0 && selectedIndex < tabs.Count && tabs[selectedIndex].Host is null)
+        if (selectedIndex >= 0 && selectedIndex < tabs.Count && tabs[selectedIndex].View is null)
         {
             Navigate(path);
             return ShowResult.Opened;
@@ -805,6 +877,7 @@ public sealed partial class ExplorerPane : UserControl
     public void FocusFiles()
     {
         if (ActiveView is { } view) view.FocusView();
+        else if (ActiveRemote is { } remote) remote.FocusFiles();
         else FocusAddress();
     }
     private bool isActive;
@@ -873,16 +946,17 @@ public sealed partial class ExplorerPane : UserControl
         Theme.PaintCard(e.Graphics, card, false, DeviceDpi, Padding.Top + tabStrip.Bottom);
         if (!isActive) return;
         float thickness = (float)Math.Ceiling(ActiveBorderWidth * DeviceDpi / 96d);
-        // Child controls clip the inside half of the border. Grow into the existing outer
-        // padding instead, without moving the tabs, file area or any other content.
-        int outset = (int)Math.Ceiling((thickness - 1) / 2);
-        card.Inflate(outset, outset);
-        int diameter = Math.Min(2 * (int)Math.Round(CardCornerRadius * DeviceDpi / 96d), Math.Min(card.Width, card.Height));
+        // GDI+ centers integer coordinates on pixels. Even-width strokes need a
+        // half-pixel offset to meet the content edge without an antialiased gap.
+        RectangleF frame = card;
+        float outset = (thickness - 1) / 2;
+        frame.Inflate(outset, outset);
+        float diameter = Math.Min(2 * MathF.Round(CardCornerRadius * DeviceDpi / 96f), Math.Min(frame.Width, frame.Height));
         using var path = new GraphicsPath();
-        path.AddArc(card.Left, card.Top, diameter, diameter, 180, 90);
-        path.AddArc(card.Right - diameter, card.Top, diameter, diameter, 270, 90);
-        path.AddArc(card.Right - diameter, card.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(card.Left, card.Bottom - diameter, diameter, diameter, 90, 90);
+        path.AddArc(frame.Left, frame.Top, diameter, diameter, 180, 90);
+        path.AddArc(frame.Right - diameter, frame.Top, diameter, diameter, 270, 90);
+        path.AddArc(frame.Right - diameter, frame.Bottom - diameter, diameter, diameter, 0, 90);
+        path.AddArc(frame.Left, frame.Bottom - diameter, diameter, diameter, 90, 90);
         path.CloseFigure();
         var smoothing = e.Graphics.SmoothingMode;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -893,18 +967,43 @@ public sealed partial class ExplorerPane : UserControl
     public void SetStatus(string message) { localizedStatus = null; RenderStatus(message); }
     private void RenderStatus(string message)
     {
+        lastTransferServer = null;
         statusMessage = message;
         RenderItemCount();
     }
     private void RenderItemCount()
     {
+        if (ActiveRemote is { } remote)
+        {
+            if (remote.Connection == null)
+            {
+                status.FolderName = "";
+                status.CompactText = null;
+                status.Text = text.T("Pane {0}", PaneNumber) + "  |  " + (statusMessage.Length > 0 ? statusMessage : remote.DisplayPath);
+            }
+            else
+            {
+                string count = text.T("{0} items", remote.ItemCount.ToString("N0"));
+                string selected = remote.SelectionCount > 0 ? "  |  " + text.T("{0} selected", remote.SelectionCount) : "";
+                string scope = IndexStatus(remote);
+                status.FolderName = text.T("Pane {0}", PaneNumber);
+                string connection = statusMessage.Length == 0 ? text.T("Connected") : statusMessage;
+                status.CompactText = status.FolderName + " · " + connection + (selected.Length == 0 ? "  |  " + count : selected) + scope;
+                status.Text = status.FolderName + " · " + connection + "  |  " + count + selected + scope;
+            }
+            tips.SetToolTip(status, status.Text);
+            return;
+        }
         status.FolderName = ActiveView?.DisplayName ?? "";
         string prefix = status.FolderName.Length > 0 ? status.FolderName + "  |  " : "";
-        status.Text = ActiveView is null ? statusMessage : prefix + statusMessage + "  |  " + (ActiveView.ItemCount is int value
-            ? text.T("{0} items", value) : text.T("Counting items..."))
-            + (folderSize is { } size && size.Path == ActiveView.LocationPath ? "  |  " + text.T("File total: {0}", size.Size) : "")
-            + (selectionSummary is null ? "" : "  |  " + selectionSummary);
-        tips.SetToolTip(status, status.Text);
+        string summary = ActiveView is null ? statusMessage : prefix + statusMessage + "  |  " + (ActiveView.ItemCount is int value
+            ? text.T("{0} items", value) : text.T("Counting items..."));
+        string total = folderSize is { } size && size.Path == ActiveView?.LocationPath ? "  |  " + text.T("File total: {0}", size.Size) : "";
+        string selection = selectionSummary is null ? "" : "  |  " + selectionSummary;
+        string full = summary + total + selection;
+        status.CompactText = total.Length > 0 ? summary + selection : null;
+        status.Text = full;
+        tips.SetToolTip(status, full);
     }
     internal void SetLocalizedStatus(string key, params object?[] args) => SetLocalizedStatus(() => text.T(key, args));
     internal void SetLocalizedStatus(Func<string> message) { localizedStatus = message; RenderStatus(message()); }
@@ -914,11 +1013,13 @@ public sealed partial class ExplorerPane : UserControl
         UpdateStatusText();
     }
 
-    private void UpdateStatusText() => SetLocalizedStatus(() => tabs.Count == 1
+    private void UpdateStatusText() => SetLocalizedStatus(() => ActiveRemote != null ? "" : tabs.Count == 1
         ? text.T("Pane {0}  |  1 tab", PaneNumber)
         : text.T("Pane {0}  |  {1} tabs", PaneNumber, tabs.Count));
     private void ShowEmptyState()
     {
+        RefreshSource();
+        UpdateCommands(locationChanged: true);
         address.Clear();
         emptyHint.Visible = true;
         UpdateStatus();
@@ -926,22 +1027,52 @@ public sealed partial class ExplorerPane : UserControl
     // Tabs that never opened a folder are not saved.
     public PaneState CaptureState()
     {
-        var saved = tabs.Where(tab => tab.Host is not null).ToList();
+        var saved = tabs.Where(tab => tab.View is not null).ToList();
         int selected = selectedIndex < 0 ? -1 : saved.Count(tab => tabs.IndexOf(tab) < selectedIndex)
-            - (tabs[selectedIndex].Host is null ? 1 : 0);
+            - (tabs[selectedIndex].View is null ? 1 : 0);
         return new()
         {
-            Tabs = saved.Select(tab => tab.Host!.LocationPath).ToList(), SelectedTab = Math.Max(0, selected),
+            Tabs = saved.Select(tab => tab.Location!).ToList(), SelectedTab = Math.Max(0, selected),
             Groups = CaptureGroups(saved), PinnedCount = saved.TakeWhile(tab => tab.Pinned).Count()
         };
     }
     internal int IndexOfTab(FolderTab tab) => tabs.IndexOf(tab);
     internal ToolStrip TabStrip => tabStrip;
     internal ToolStripDropDownButton TabList => tabList;
-    internal void SetCanClose(bool enabled) => closePane.Enabled = enabled;
+    internal void SetCanClose(bool enabled)
+    {
+        if (closePane.Enabled == enabled) return;
+        closePane.Enabled = enabled;
+        LayoutTabs();
+    }
     internal IReadOnlyList<FolderTabButton> TabButtons => tabs.Select(tab => tab.Button).ToList();
 
     private const int MaxTabWidth = 240;
+    private const int NewTabGap = 12;
+
+    // Reserve a usable tab body beside the close target, even at high DPI.
+    // A disabled pane-close button should never displace an actionable control.
+    private int FitTabActions(int rowHeight, int minContent, out int listWidth)
+    {
+        int Scaled(int value) => (int)Math.Round(value * tabStrip.DeviceDpi / 96d);
+        int width = tabStrip.ClientSize.Width - tabStrip.Padding.Horizontal;
+        int action = Scaled(30), gap = Scaled(6);
+        listWidth = action + tabList.Margin.Horizontal;
+        bool compact = width < minContent + listWidth + action * 2 + closePane.Margin.Horizontal + gap + NewTabGap;
+        closePane.Available = !compact || closePane.Enabled;
+        if (compact)
+        {
+            action = Scaled(20);
+            gap = 0;
+            listWidth = tabList.GetPreferredSize(Size.Empty).Width + tabList.Margin.Horizontal;
+        }
+        newTab.Size = closePane.Size = new Size(action, rowHeight);
+        if (closePane.Available) width -= action + closePane.Margin.Horizontal;
+        // Let the gap before + shrink before displacing a group or its neighboring tab.
+        int spacing = Math.Clamp(width - action - gap - listWidth - minContent, 0, NewTabGap);
+        newTab.Margin = new Padding(spacing, 1, 0, 2);
+        return Math.Max(0, width - action - gap - spacing);
+    }
 
     // Folder navigation changes the label, never the space reserved for a tab.
     // Below the minimum width, show a window of tabs containing the selection.
@@ -964,17 +1095,14 @@ public sealed partial class ExplorerPane : UserControl
             // Fixed-size items keep the height they were created with; size them from the current font,
             // so a font or DPI change (for example connecting over Remote Desktop) never clips their text.
             int rowHeight = Math.Max(TextRenderer.MeasureText("가Ag", tabStrip.Font).Height, Scaled(16)) + Scaled(8);
-            newTab.Size = new Size(Scaled(30), rowHeight);
-            closePane.Size = new Size(Scaled(30), rowHeight);
-            int available = Math.Max(0, tabStrip.ClientSize.Width - tabStrip.Padding.Horizontal
-                - newTab.Width - newTab.Margin.Horizontal - closePane.Width - closePane.Margin.Horizontal - Scaled(6));
+            int available = FitTabActions(rowHeight, Scaled(40) + margin, out int listWidth);
             int shown = count;
             if (count * (floor + margin) > available)
             {
-                available = Math.Max(0, available - Scaled(34));
+                if (count > 1) available = Math.Max(0, available - listWidth);
                 shown = Math.Clamp(available / (floor + margin), 1, count);
             }
-            int width = shown == 0 ? 0 : Math.Clamp(available / shown - margin, floor, Scaled(count == 1 ? 320 : MaxTabWidth));
+            int width = shown == 0 ? 0 : Math.Clamp(available / shown - margin, 1, Scaled(count == 1 ? 320 : MaxTabWidth));
             int first = Math.Clamp(firstVisibleTab, 0, Math.Max(0, count - shown));
             if (selectedIndex >= 0 && selectedIndex < first) first = selectedIndex;
             else if (selectedIndex >= first + shown) first = selectedIndex - shown + 1;
@@ -982,10 +1110,10 @@ public sealed partial class ExplorerPane : UserControl
             for (int i = 0; i < count; i++)
             {
                 var button = tabs[i].Button;
-                button.Padding = new Padding(0, 0, button.CloseWidth, 0);
                 button.Size = new Size(width, rowHeight);
+                button.Padding = new Padding(0, 0, button.CloseWidth, 0);
                 button.Text = FitTitle(button.Title, width - chrome);
-                button.ToolTipText = (tabs[i].Host?.LocationPath ?? text.T("New tab")) + Environment.NewLine
+                button.ToolTipText = (tabs[i].Location ?? text.T("New tab")) + Environment.NewLine
                     + text.T(i == selectedIndex ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W");
                 UpdateTabAccessibleName(tabs[i]);
                 button.Visible = i >= first && i < first + shown;
@@ -1040,7 +1168,7 @@ public sealed partial class ExplorerPane : UserControl
                 item.ForeColor = Theme.Text;
                 item.Checked = tab == ActiveTab;
                 item.Text = tab.Group is null ? tab.Button.Title : "    " + tab.Button.Title;
-                item.ToolTipText = tab.Host?.LocationPath ?? "";
+                item.ToolTipText = tab.Location ?? "";
                 item.AccessibleName = tab.Button.AccessibleName;
                 previous = tab.Group;
             }
@@ -1050,13 +1178,15 @@ public sealed partial class ExplorerPane : UserControl
 
     private void SelectListedTab(object? sender, EventArgs e)
     {
-        if (sender is ToolStripMenuItem { Tag: FolderTab tab }) SelectTab(tabs.IndexOf(tab));
+        if (sender is ToolStripMenuItem { Tag: FolderTab tab }) SelectTabWithModifiers(tab, ModifierKeys);
     }
 
     private string FitTitle(string title, int width, bool pinned = false)
     {
         int Measure(string value) => pinned ? PinnedTextWidth(value) : TextWidth(value);
+        if (width <= 0) return "";
         if (Measure(title) <= width) return title;
+        if (Measure("\u2026") > width) return "";
         int low = 0, high = title.Length;
         while (low < high)
         {
@@ -1122,7 +1252,7 @@ public sealed partial class ExplorerPane : UserControl
         var movingTab = tabs[index];
         tabMenu.Items.Clear();
         tabMenu.Items.Add(text.T("New tab"), null, (_, _) => AddBlankTab());
-        tabMenu.Items.Add(text.T("Duplicate tab"), null, (_, _) => DuplicateTab(movingTab)).Enabled = movingTab.Host is not null;
+        tabMenu.Items.Add(text.T("Duplicate tab"), null, (_, _) => DuplicateTab(movingTab)).Enabled = movingTab.View is not null;
         tabMenu.Items.Add(text.T("Reopen closed tab"), null, (_, _) => ReopenTab()).Enabled = CanReopenTab;
         bool pin = selection.Any(tab => !tab.Pinned);
         tabMenu.Items.Add(text.T(pin ? "Pin tab" : "Unpin tab"), null, (_, _) => SetTabsPinned(selection, pin));
@@ -1175,6 +1305,8 @@ public sealed partial class ExplorerPane : UserControl
     private void ShowOptions()
     {
         tabMenu.Items.Clear();
+        tabMenu.Items.Add(text.T("SFTP servers"), null, (_, _) => ServersRequested?.Invoke(this));
+        if (ActiveRemote is not null) { ShowServerOptions(); return; }
         tabMenu.Items.Add(text.T("Refresh    F5"), null, (_, _) => ActiveView?.RefreshFolder());
         tabMenu.Items.Add(text.T("Add to favorites    Ctrl+D"), null, (_, _) => FavoriteRequested?.Invoke(this, [CurrentPath]));
         tabMenu.Items.Add(text.T("Copy folder path"), null, (_, _) => CopyPath());
@@ -1208,13 +1340,13 @@ public sealed partial class ExplorerPane : UserControl
     private void ChooseFolder()
     {
         using var picker = new FolderBrowserDialog { Description = text.T("Choose folder"), UseDescriptionForTitle = true };
-        if (Directory.Exists(CurrentPath)) picker.InitialDirectory = CurrentPath;
+        if (ActiveView != null && Directory.Exists(CurrentPath)) picker.InitialDirectory = CurrentPath;
         if (picker.ShowDialog(this) == DialogResult.OK) Navigate(picker.SelectedPath);
     }
 
     public void CopyPath()
     {
-        if (ActiveView is null) return;
+        if (ActiveTab?.View is null) return;
         try { Clipboard.SetText(CurrentPath); SetLocalizedStatus("Folder path copied."); }
         catch (System.Runtime.InteropServices.ExternalException ex) { SetStatus(ex.Message); }
     }
@@ -1289,7 +1421,7 @@ public sealed partial class ExplorerPane : UserControl
 
     private void ShowBreadcrumb()
     {
-        bool show = ActiveView is not null && !address.Focused && address.Text == CurrentPath;
+        bool show = ActiveTab?.View is not null && !address.Focused && address.Text == CurrentPath;
         if (show) RebuildBreadcrumb();
         breadcrumb.Visible = show;
     }
@@ -1309,7 +1441,7 @@ public sealed partial class ExplorerPane : UserControl
             breadcrumbGroups.Clear();
             breadcrumbOverflow = null;
             breadcrumbPath = CurrentPath;
-            breadcrumbSegments = PathSegments(CurrentPath);
+            breadcrumbSegments = ActiveRemote is { } remote ? ServerSegments(remote.LocationPath) : PathSegments(CurrentPath);
             if (breadcrumbSegments.Count == 0)
             {
                 breadcrumb.Items.Add(new ToolStripLabel(ActiveView?.DisplayName ?? "") { Margin = new Padding(4, 0, 0, 0) });
@@ -1319,8 +1451,14 @@ public sealed partial class ExplorerPane : UserControl
             foreach (var (label, path) in breadcrumbSegments)
             {
                 string target = path;
-                var segment = new ToolStripButton(label) { Margin = new Padding(0), Padding = new Padding(2, 0, 2, 0), ToolTipText = target };
+                var segment = new ToolStripButton(label) { Margin = new Padding(0), Padding = ActiveRemote != null ? Padding.Empty : new Padding(2, 0, 2, 0), ToolTipText = target };
                 BindFolderNavigationTarget(segment, target);
+                if (ActiveRemote != null)
+                {
+                    breadcrumb.Items.Add(segment);
+                    breadcrumbGroups.Add(([segment], segment.GetPreferredSize(Size.Empty).Width));
+                    continue;
+                }
                 var chevron = new ToolStripDropDownButton("\u203A")
                 {
                     ShowDropDownArrow = false, Margin = new Padding(0), Padding = new Padding(1, 0, 1, 0),
@@ -1366,6 +1504,20 @@ public sealed partial class ExplorerPane : UserControl
         if (breadcrumbGroups.Count == 0) return;
         int available = breadcrumb.ClientSize.Width - breadcrumb.Padding.Horizontal - 4;
         int overflowWidth = 24, used = 0, first = breadcrumbGroups.Count - 1;
+        string overflowText = "\u00AB";
+        if (ActiveRemote != null)
+        {
+            // The overflow menu is measured in physical pixels. A fixed 24 px budget can
+            // displace the current folder entirely at 200% DPI.
+            overflowWidth = 30 * breadcrumb.DeviceDpi / 96;
+            available -= 4 * breadcrumb.DeviceDpi / 96;
+            var current = breadcrumbGroups[^1];
+            int room = Math.Max(12, available - (first > 0 ? overflowWidth : 0));
+            var leaf = current.Items[0];
+            leaf.Overflow = ToolStripItemOverflow.Never;
+            leaf.AutoSize = current.Width <= room;
+            if (!leaf.AutoSize) leaf.Width = room;
+        }
         for (int i = breadcrumbGroups.Count - 1; i >= 0; i--)
         {
             int width = breadcrumbGroups[i].Width;
@@ -1374,7 +1526,7 @@ public sealed partial class ExplorerPane : UserControl
             first = i;
         }
         int hiddenNow = breadcrumbOverflow?.DropDownItems.Count ?? 0;
-        if (hiddenNow == first) return;
+        if (hiddenNow == first && (first == 0 || overflowText == breadcrumbOverflow?.Text)) return;
         breadcrumb.SuspendLayout();
         try
         {
@@ -1383,11 +1535,17 @@ public sealed partial class ExplorerPane : UserControl
             breadcrumbOverflow?.Dispose();
             breadcrumbOverflow = null;
             if (first == 0) return;
-            var hidden = new ToolStripDropDownButton("\u00AB")
+            var hidden = new ToolStripDropDownButton(overflowText)
             {
                 ShowDropDownArrow = false, Margin = new Padding(0), Padding = new Padding(2, 0, 2, 0),
-                AccessibleName = "Hidden path folders"
+                AccessibleName = "Hidden path folders", ToolTipText = ActiveRemote?.DisplayPath ?? CurrentPath
             };
+            if (ActiveRemote != null)
+            {
+                hidden.AutoSize = false;
+                hidden.Size = new Size(overflowWidth, breadcrumb.Height);
+                hidden.Overflow = ToolStripItemOverflow.Never;
+            }
             for (int i = first - 1; i >= 0; i--)
             {
                 string target = breadcrumbSegments[i].Path;
@@ -1511,6 +1669,27 @@ public sealed partial class ExplorerPane : UserControl
         SelectionSummaryChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // Preserve the immediate parent for duplicate filenames. Win32 PathEllipsis only
+    // preserves the leaf and can hide the only difference between two search results.
+    internal static string CompactPath(string path, Font font, int available)
+    {
+        if (TextRenderer.MeasureText(path, font).Width <= available) return path;
+        char slash = path.StartsWith('/') ? '/' : '\\';
+        int first = path.IndexOf(slash);
+        int tail = path.LastIndexOf(slash);
+        if (first < 0 || tail <= first) return path;
+        int parent = path.LastIndexOf(slash, tail - 1);
+        if (parent > first && tail - parent < 30) tail = parent;
+        string suffix = "…" + path[tail..];
+        int end = first;
+        while (path.IndexOf(slash, end + 1) is int next && next > end && next < tail)
+        {
+            if (TextRenderer.MeasureText(path[..(next + 1)] + suffix, font).Width > available) break;
+            end = next;
+        }
+        return path[..(end + 1)] + suffix;
+    }
+
     internal static string FormatSize(long bytes)
     {
         var buffer = new System.Text.StringBuilder(32);
@@ -1523,8 +1702,10 @@ public sealed partial class ExplorerPane : UserControl
     // Like File Explorer's Copy as path: selected items, each quoted, one per line; the folder itself when nothing is selected.
     public void CopySelectionPaths()
     {
-        if (ActiveView is not { } view) return;
-        var (paths, _) = view.SelectedPaths();
+        if (ActiveTab?.View is null) return;
+        var paths = ActiveRemote is { } remote
+            ? remote.SelectedPaths.Select(path => new SftpPath(remote.LocationPath.Alias, path).ToString()).ToArray()
+            : ActiveView!.SelectedPaths().Item1;
         IReadOnlyList<string> chosen = paths.Count > 0 ? paths : [CurrentPath];
         try
         {
@@ -1564,6 +1745,9 @@ public sealed partial class ExplorerPane : UserControl
         {
             CloseCandidates();
             if (search is not null) search.IndexChanged -= SearchIndexChanged;
+            if (Servers != null) Servers.SiteChanged -= SiteChanged;
+            serverFileMenu.Dispose();
+            serverIcons.Dispose();
             searchTimer.Dispose();
             filterTimer.Dispose();
             selectionTimer.Dispose();

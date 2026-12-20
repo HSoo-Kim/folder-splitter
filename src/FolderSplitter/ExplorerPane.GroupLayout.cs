@@ -8,7 +8,6 @@ public sealed partial class ExplorerPane
         int Scaled(int value) => (int)Math.Round(value * tabStrip.DeviceDpi / 96d);
         int chrome = Scaled(70), pinChrome = Scaled(54), floor = Scaled(90);
         int rowHeight = Math.Max(TextRenderer.MeasureText("가Ag", tabStrip.Font).Height, Scaled(16)) + Scaled(8);
-        newTab.Size = closePane.Size = tabList.Size = new Size(Scaled(30), rowHeight);
         int pinCount = PinnedCount;
         int pinnedSpace = 0;
         int[] pinNatural = new int[pinCount];
@@ -45,17 +44,16 @@ public sealed partial class ExplorerPane
             else
             {
                 items.Add(tab.Button);
-                natural.Add(Scaled(MaxTabWidth));
+                natural.Add(tab.Remote != null && pinCount > 0
+                    ? Math.Clamp(TextWidth(tab.Button.Title) + chrome, floor, Scaled(MaxTabWidth)) : Scaled(MaxTabWidth));
                 minimum.Add(floor);
             }
             previous = tab.Group;
         }
         int count = items.Count;
-        int totalAvailable = Math.Max(0, tabStrip.ClientSize.Width - tabStrip.Padding.Horizontal
-            - newTab.Width - newTab.Margin.Horizontal - closePane.Width - closePane.Margin.Horizontal - Scaled(6));
+        int totalAvailable = FitTabActions(rowHeight, Scaled(groupChips.Count > 0 ? 70 : 40), out int listWidth);
         int margins = items.Sum(item => item.Margin.Horizontal);
         bool showList = anyCollapsed;
-        int listWidth = tabList.Width + tabList.Margin.Horizontal;
         // Shrink pinned names first, keeping their readable floor until even an ordinary overflow
         // window cannot coexist with it. Only that narrowest case reduces pins to icon and pin.
         int pinFloor = Scaled(110), compactPin = Scaled(54);
@@ -83,9 +81,8 @@ public sealed partial class ExplorerPane
             button.Padding = new Padding(0, 0, button.ActionWidth, 0);
             button.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
             button.ImageAlign = ContentAlignment.MiddleLeft;
-            button.Text = width <= compactPin || width - pinChrome < PinnedTextWidth("\u2026")
-                ? "" : FitTitle(button.Title, width - pinChrome, pinned: true);
-            button.PathToolTip = tab.Host?.LocationPath ?? text.T("New tab");
+            button.Text = width <= compactPin ? "" : FitTitle(button.Title, width - pinChrome, pinned: true);
+            button.PathToolTip = tab.Location ?? text.T("New tab");
             button.UnpinToolTip = text.T("Unpin tab");
             button.ToolTipText = button.PathToolTip;
             UpdateTabAccessibleName(tab);
@@ -156,7 +153,7 @@ public sealed partial class ExplorerPane
         {
             if (tab.Pinned) continue;
             UpdateTabAccessibleName(tab);
-            tab.Button.ToolTipText = (tab.Host?.LocationPath ?? text.T("New tab")) + Environment.NewLine
+            tab.Button.ToolTipText = (tab.Location ?? text.T("New tab")) + Environment.NewLine
                 + text.T(tab == ActiveTab ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W");
         }
         UpdateTabList(showList);
