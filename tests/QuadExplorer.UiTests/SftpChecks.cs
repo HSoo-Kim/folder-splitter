@@ -705,7 +705,7 @@ internal static partial class Program
                 await ServerEditChecks(form, right, site, Path.Join(tree, "source"), Capture);
                 await ServerAutoSaveChecks(form, right, site, tree, Capture);
                 using var tabsDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var tabResources = SampleShellResources(0);
+                (uint Gdi, uint User) tabResources = default;
                 for (int cycle = 1; cycle <= 40; cycle++)
                 {
                     right.AddTab("sftp://Lab/projects/results");
@@ -722,10 +722,13 @@ internal static partial class Program
                     }
                     right.CloseTab();
                     await NativeAppearanceIdle(form.Refresh);
-                    if (cycle % 10 == 0 && cycle < 40) SampleShellResources(cycle);
+                    // The first server tab creates one-time objects that the window keeps.
+                    // Later open/close cycles must not add more, so measure them from here.
+                    if (cycle == 1) tabResources = SampleShellResources(cycle);
+                    else if (cycle % 10 == 0 && cycle < 40) SampleShellResources(cycle);
                 }
                 var afterTabs = SampleShellResources(40);
-                Console.WriteLine($"SFTP_TABS new_and_close=40 gdi_delta={(int)afterTabs.Gdi - (int)tabResources.Gdi} user_delta={(int)afterTabs.User - (int)tabResources.User}");
+                Console.WriteLine($"SFTP_TABS new_and_close=40 warm_up=1 gdi_delta={(int)afterTabs.Gdi - (int)tabResources.Gdi} user_delta={(int)afterTabs.User - (int)tabResources.User}");
                 Check(right.ActiveRemote == browser && afterTabs.Gdi <= tabResources.Gdi + 6 && afterTabs.User <= tabResources.User + 6,
                     "Opening and closing server tabs restores the pin and does not retain views");
                 // Keep the independent full-GC heap measurement out of the warm tab resource baseline.

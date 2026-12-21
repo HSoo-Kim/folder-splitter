@@ -1861,8 +1861,9 @@ internal static partial class Program
                     "address fields fit their preferred font height");
                 Check(Descendants(form).OfType<Label>().Where(l => l.AccessibleName?.EndsWith(" status") == true)
                     .All(l => l.Height >= l.PreferredHeight), "status labels fit their preferred font height");
+                // Hidden buttons keep their last laid-out width; AutoSize sizes them again when they are shown.
                 Check(Descendants(form).OfType<TableLayoutPanel>().SelectMany(t => t.Controls.OfType<Button>())
-                    .All(b => b.Width >= b.GetPreferredSize(Size.Empty).Width),
+                    .Where(b => b.Visible).All(b => b.Width >= b.GetPreferredSize(Size.Empty).Width),
                     "navigation icon columns fit their preferred glyph width");
             }
             catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL " + ex); }
@@ -1961,8 +1962,10 @@ internal static partial class Program
                         options.PerformClick();
                         var menu = (ContextMenuStrip)typeof(ExplorerPane)
                             .GetField("tabMenu", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(pane)!;
-                        Check(menu.Items[0].Text == text.T("Refresh    F5")
-                            && menu.Items[4].Text == text.T("Choose folder..."), language + " pane options translate");
+                        var optionTexts = menu.Items.Cast<ToolStripItem>().Select(item => item.Text).ToArray();
+                        Check(optionTexts[0] == text.T("SFTP servers")
+                            && optionTexts.Contains(text.T("Refresh    F5"))
+                            && optionTexts.Contains(text.T("Choose folder...")), language + " pane options translate");
                         menu.Close();
                         pane.SelectTab(0, focus: false);
                         TgRightClick(pane, pane.Tabs[0].Button);
@@ -2017,7 +2020,10 @@ internal static partial class Program
             var text = new UiText(language);
             foreach (string key in strings.Keys)
             {
-                string translated = text.T(key, 1, 2, 3);
+                // Supply every placeholder the English key declares; a translation that needs more still throws.
+                int slots = System.Text.RegularExpressions.Regex.Matches(key, @"\{(\d+)")
+                    .Select(match => int.Parse(match.Groups[1].Value) + 1).DefaultIfEmpty(0).Max();
+                string translated = text.T(key, Enumerable.Range(1, Math.Max(3, slots)).Cast<object>().ToArray());
                 if (string.IsNullOrWhiteSpace(translated) || (language != "en" && translated == key))
                     throw new InvalidOperationException(language + " missing translation for " + key);
             }
