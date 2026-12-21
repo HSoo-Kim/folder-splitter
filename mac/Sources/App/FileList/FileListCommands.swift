@@ -23,15 +23,38 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     @objc func openSelection(_ sender: Any?) { openItems(selectedURLs, disposition: .current) }
     @objc func openSelectionInNewTab(_ sender: Any?) { openItems(selectedURLs, disposition: .newTab(activate: true)) }
     @objc func openSelectionInOtherPane(_ sender: Any?) { openItems(selectedURLs, disposition: .otherPane) }
+    @objc func openSelectionInNewWindow(_ sender: Any?) { openItems(selectedURLs, disposition: .newWindow) }
+
+    @objc func addSelectionToFavorites(_ sender: Any?) {
+        guard !isTextEditing, !isArchiveView else { return }
+        let folders = selectedItems.filter { $0.isDirectory && LocationURL.isLocal($0.url) }
+        for item in folders {
+            AppServices.shared.favorites.add(item.url, at: nil)
+        }
+    }
+
+    @objc func goToEnclosingFolder(_ sender: Any?) {
+        if isArchiveView, let folder, let enclosing = ArchiveReader.parent(of: folder) {
+            host?.open(enclosing, disposition: .current)
+            return
+        }
+        if isRecentView { return }
+        _ = parent?.tryToPerform(#selector(PaneCommands.goToEnclosingFolder(_:)), with: sender)
+    }
+
     @objc func toggleQuickLook(_ sender: Any?) { togglePreviewPanel() }
 
     @objc func getInfo(_ sender: Any?) {
-        let urls = selectedURLs.isEmpty ? folder.map { [$0] } ?? [] : selectedURLs
+        if isArchiveView {
+            if let archive = activeArchiveURL { UIHooks.showInfo?([archive]) }
+            return
+        }
+        let urls = selectedURLs.isEmpty ? (isRecentView ? [] : folder.map { [$0] } ?? []) : selectedURLs
         if !urls.isEmpty { UIHooks.showInfo?(urls) }
     }
 
     @objc func renameSelection(_ sender: Any?) {
-        guard !isTextEditing else { return }
+        guard !isTextEditing, !isArchiveView else { return }
         if selectedURLs.count > 1 { bulkRename(sender); return }
         guard selectedURLs.count == 1 else { return }
         guard sender is NSMenuItem else { beginInlineRename(); return }
@@ -44,7 +67,7 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func bulkRename(_ sender: Any?) {
-        guard !isTextEditing, !selectedURLs.isEmpty, let window = view.window else { return }
+        guard !isTextEditing, !isArchiveView, !selectedURLs.isEmpty, let window = view.window else { return }
         if let hook = UIHooks.presentBulkRename {
             hook(selectedURLs, window)
         } else {
@@ -53,13 +76,14 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func duplicateSelection(_ sender: Any?) {
+        guard !isArchiveView else { return }
         let urls = selectedURLs
         guard !urls.isEmpty else { return }
         performFileOperation { await AppServices.shared.fileOperations.duplicate(urls) }
     }
 
     @objc func makeAlias(_ sender: Any?) {
-        guard !isTextEditing, !selectedURLs.isEmpty else { return }
+        guard !isTextEditing, !isArchiveView, !selectedURLs.isEmpty else { return }
         finishFileOperation(AppServices.shared.fileOperations.makeAlias(selectedURLs))
     }
 
@@ -87,6 +111,7 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func compressSelection(_ sender: Any?) {
+        guard !isArchiveView else { return }
         let urls = selectedURLs
         guard !urls.isEmpty else { return }
         performFileOperation { await AppServices.shared.fileOperations.compress(urls) }
@@ -110,7 +135,7 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func newFolder(_ sender: Any?) {
-        guard !isTextEditing, let folder else { return }
+        guard !isTextEditing, !isVirtualView, let folder else { return }
         do {
             let created = try AppServices.shared.fileOperations.newFolder(in: folder)
             renameAfterLoadURL = created
@@ -119,18 +144,21 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func newFolderWithSelection(_ sender: Any?) {
+        guard !isVirtualView else { return }
         let urls = selectedURLs
         guard !urls.isEmpty else { return }
         performFileOperation { await AppServices.shared.fileOperations.newFolder(containing: urls) }
     }
 
     @objc func moveToTrash(_ sender: Any?) {
+        guard !isArchiveView else { return }
         let urls = selectedURLs
         guard !urls.isEmpty else { return }
         performFileOperation { await AppServices.shared.fileOperations.moveToTrash(urls) }
     }
 
     @objc func deletePermanently(_ sender: Any?) {
+        guard !isArchiveView else { return }
         let urls = selectedURLs
         guard !isTextEditing, !urls.isEmpty else { return }
         let alert = NSAlert()
@@ -158,22 +186,71 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         }
     }
 
-    @objc func copy(_ sender: Any?) { writeClipboard(cut: false) }
-    @objc func cut(_ sender: Any?) { writeClipboard(cut: true) }
+    @objc func copy(_ sender: Any?) {
+        if isArchiveView {
+            copyArchiveSelectionToClipboard()
+            return
+        }
+        writeClipboard(cut: false)
+    }
+    @objc func cut(_ sender: Any?) {
+        guard !isArchiveView else { return }
+        writeClipboard(cut: true)
+    }
 
     private func writeClipboard(cut: Bool) {
         guard !isTextEditing, !selectedURLs.isEmpty else { return }
         FileDrop.writeURLs(selectedURLs, to: .general, cut: cut)
     }
 
+    private func copyArchiveSelectionToClipboard() {
+        guard !isTextEditing, !selectedItems.isEmpty else { return }
+        let items = selectedItems
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { () -> ([URL], [String]) in
+                let copyDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("FolderSplitter-ArchiveCopy-\(UUID().uuidString)", isDirectory: true)
+                var extracted: [URL] = []
+                var errors: [String] = []
+                for item in items {
+                    guard let (archive, innerPath) = ArchiveReader.parse(item.url), !innerPath.isEmpty else { continue }
+                    if item.isSymbolicLink {
+                        errors.append(ArchiveReaderError.symlinkNotAllowed(innerPath).localizedDescription)
+                        continue
+                    }
+                    do {
+                        let url = item.isDirectory
+                            ? try ArchiveReader.extractDirectory(innerPath, from: archive, to: copyDir)
+                            : try ArchiveReader.extractEntry(innerPath, from: archive, to: copyDir)
+                        extracted.append(url)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+                return (extracted, errors)
+            }.value
+            guard let self else { return }
+            if !result.0.isEmpty {
+                FileDrop.writeURLs(result.0, to: .general, cut: false)
+            }
+            if !result.1.isEmpty {
+                self.presentError(result.1.joined(separator: "\n"))
+            }
+        }
+    }
+
     @objc func paste(_ sender: Any?) {
+        guard !isVirtualView else { return }
         pasteFiles(moving: NSPasteboard.general.string(forType: FileListClipboard.cutType) == "1")
     }
 
-    @objc func pasteAsMove(_ sender: Any?) { pasteFiles(moving: true) }
+    @objc func pasteAsMove(_ sender: Any?) {
+        guard !isVirtualView else { return }
+        pasteFiles(moving: true)
+    }
 
     private func pasteFiles(moving: Bool) {
-        guard !isTextEditing, let folder else { return }
+        guard !isTextEditing, !isVirtualView, let folder else { return }
         let remoteURLs = FileListClipboard.remoteURLs
         if !remoteURLs.isEmpty {
             downloadRemoteItems(remoteURLs, to: folder)
@@ -259,17 +336,85 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func copyPath(_ sender: Any?) {
-        let urls = selectedURLs.isEmpty ? folder.map { [$0] } ?? [] : selectedURLs
+        if isArchiveView {
+            let targets = selectedURLs.isEmpty ? (folder.map { [$0] } ?? []) : selectedURLs
+            let strings = targets.compactMap { url -> String? in
+                guard let (archive, innerPath) = ArchiveReader.parse(url) else { return url.path }
+                return innerPath.isEmpty ? archive.path : "\(archive.path)/\(innerPath)"
+            }
+            guard !strings.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(strings.joined(separator: "\n"), forType: .string)
+            return
+        }
+        let urls = selectedURLs.isEmpty ? (isRecentView ? [] : folder.map { [$0] } ?? []) : selectedURLs
         guard !urls.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
     }
 
     @objc func copyToOtherPane(_ sender: Any?) { transferToOtherPane(mode: .copy) }
-    @objc func moveToOtherPane(_ sender: Any?) { transferToOtherPane(mode: .move) }
+    @objc func moveToOtherPane(_ sender: Any?) {
+        guard !isArchiveView else { return }
+        transferToOtherPane(mode: .move)
+    }
 
     private func transferToOtherPane(mode: TransferMode) {
         guard !isTextEditing, let destination = host?.otherPaneFolder, !selectedURLs.isEmpty else { return }
+        guard !ArchiveReader.isArchiveLocation(destination), !RecentItemsReader.isRecentLocation(destination) else { return }
+        if isArchiveView {
+            guard mode == .copy else { return }
+            let archiveURLs = selectedURLs
+            if let destRemote = LocationURL.sftpPath(from: destination) {
+                Task { [weak self] in
+                    let extracted = await Task.detached(priority: .userInitiated) { () -> (URL, [URL], [String]) in
+                        let staging = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("FolderSplitter-ArchiveUpload-\(UUID().uuidString)", isDirectory: true)
+                        var out: [URL] = []
+                        var errors: [String] = []
+                        for url in archiveURLs {
+                            guard let (archive, innerPath) = ArchiveReader.parse(url), !innerPath.isEmpty else { continue }
+                            do {
+                                out.append(try ArchiveReader.extractEntry(innerPath, from: archive, to: staging))
+                            } catch ArchiveReaderError.notAFile {
+                                do { out.append(try ArchiveReader.extractDirectory(innerPath, from: archive, to: staging)) }
+                                catch { errors.append(error.localizedDescription) }
+                            } catch {
+                                errors.append(error.localizedDescription)
+                            }
+                        }
+                        return (staging, out, errors)
+                    }.value
+                    guard let self else { return }
+                    if !extracted.1.isEmpty {
+                        let request = SftpTransferRequest(
+                            sourceAlias: nil,
+                            sourcePaths: extracted.1.map { $0.standardizedFileURL.path },
+                            destinationAlias: destRemote.alias,
+                            destinationDirectory: destRemote.path,
+                            direction: .upload
+                        )
+                        if let window = self.view.window, let hook = UIHooks.presentSftpTransfer {
+                            hook(request, window) { _ in try? FileManager.default.removeItem(at: extracted.0) }
+                        } else if let sftp = AppServices.shared?.sftp {
+                            let summary = await sftp.transfer(request, progress: { _ in }, resolveConflict: { _ in SftpConflictResolution(choice: .keepBoth) })
+                            try? FileManager.default.removeItem(at: extracted.0)
+                            if let error = summary.errorMessage { self.presentError(error) }
+                        } else {
+                            try? FileManager.default.removeItem(at: extracted.0)
+                        }
+                    } else {
+                        try? FileManager.default.removeItem(at: extracted.0)
+                    }
+                    if !extracted.2.isEmpty { self.presentError(extracted.2.joined(separator: "\n")) }
+                }
+                return
+            }
+            Task { [weak self] in
+                await self?.copyArchiveItems(archiveURLs, to: destination)
+            }
+            return
+        }
         let urls = selectedURLs
         if let destRemote = LocationURL.sftpPath(from: destination) {
             let request = SftpTransferRequest(
@@ -299,12 +444,23 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     }
 
     @objc func showInFinder(_ sender: Any?) {
-        let urls = selectedURLs.isEmpty ? folder.map { [$0] } ?? [] : selectedURLs
+        if isArchiveView {
+            if let archive = activeArchiveURL { FinderBridge.reveal([archive]) }
+            return
+        }
+        let urls = selectedURLs.isEmpty ? (isRecentView ? [] : folder.map { [$0] } ?? []) : selectedURLs
         FinderBridge.reveal(urls)
     }
 
     @objc func openTerminalHere(_ sender: Any?) {
-        let destination = selectedItems.count == 1 && selectedItems[0].isDirectory ? selectedItems[0].url : folder
+        let destination: URL?
+        if isArchiveView {
+            destination = activeArchiveURL?.deletingLastPathComponent()
+        } else if isRecentView {
+            destination = selectedItems.count == 1 && selectedItems[0].isDirectory ? selectedItems[0].url : nil
+        } else {
+            destination = selectedItems.count == 1 && selectedItems[0].isDirectory ? selectedItems[0].url : folder
+        }
         guard let destination else { return }
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             presentError(tr("Terminal could not be found.", "터미널을 찾을 수 없습니다.", "找不到终端。", "ターミナルが見つかりませんでした。")); return
@@ -480,19 +636,19 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
             return folder != nil
         case #selector(renameSelection(_:)), #selector(bulkRename(_:)):
             menuItem.title = count > 1 ? uiText("Rename {0} items", "\(count)") + "…" : uiText("Rename") + "…"
-            return hasSelection
+            return hasSelection && !isArchiveView
         case #selector(moveToTrash(_:)):
             menuItem.title = count > 1
                 ? tr("Move \(count) Items to Trash", "항목 \(count)개를 휴지통으로 이동", "将 \(count) 个项目移到废纸篓", "\(count) 項目をゴミ箱に入れる")
                 : uiText("Move to Trash")
-            return hasSelection
+            return hasSelection && !isArchiveView
         case #selector(deletePermanently(_:)):
-            return hasSelection
+            return hasSelection && !isArchiveView
         case #selector(compressSelection(_:)):
             menuItem.title = count == 1
                 ? tr("Compress “\(selectedURLs[0].lastPathComponent)”", "‘\(selectedURLs[0].lastPathComponent)’ 압축", "压缩“\(selectedURLs[0].lastPathComponent)”", "「\(selectedURLs[0].lastPathComponent)」を圧縮")
                 : tr("Compress \(count) Items", "항목 \(count)개 압축", "压缩 \(count) 个项目", "\(count) 項目を圧縮")
-            return hasSelection
+            return hasSelection && !isArchiveView
         case #selector(extractArchive(_:)):
             return selectedArchiveURL != nil
         case #selector(newFolderWithSelection(_:)):
@@ -502,8 +658,9 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
                 "用所选项目新建文件夹（\(count) 个项目）",
                 "選択項目から新規フォルダー（\(count) 項目）"
             )
-            return hasSelection && folder != nil
+            return hasSelection && folder != nil && !isVirtualView
         case #selector(paste(_:)):
+            if isVirtualView { return false }
             if !FileListClipboard.remoteURLs.isEmpty {
                 menuItem.title = uiText("Download to local")
                 return folder != nil
@@ -514,16 +671,43 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
                 : tr("Paste Items", "항목 붙여넣기", "粘贴项目", "項目をペースト")
             return folder != nil && !urls.isEmpty
         case #selector(pasteAsMove(_:)):
-            return folder != nil && !FileListClipboard.urls.isEmpty
-        case #selector(copyToOtherPane(_:)), #selector(moveToOtherPane(_:)):
-            return hasSelection && host?.otherPaneFolder != nil
-        case #selector(openSelectionInNewTab(_:)), #selector(openSelectionInOtherPane(_:)), #selector(openInNewPaneRight(_:)), #selector(openInNewPaneBelow(_:)):
-            return hasSelection && selectedItems.allSatisfy(\.isDirectory)
+            return !isVirtualView && folder != nil && !FileListClipboard.urls.isEmpty
+        case #selector(copyToOtherPane(_:)):
+            guard let other = host?.otherPaneFolder,
+                  !ArchiveReader.isArchiveLocation(other),
+                  !RecentItemsReader.isRecentLocation(other) else { return false }
+            return hasSelection
+        case #selector(moveToOtherPane(_:)):
+            guard !isArchiveView,
+                  let other = host?.otherPaneFolder,
+                  !ArchiveReader.isArchiveLocation(other),
+                  !RecentItemsReader.isRecentLocation(other) else { return false }
+            return hasSelection
+        case #selector(openSelectionInNewTab(_:)), #selector(openSelectionInOtherPane(_:)),
+             #selector(openInNewPaneRight(_:)), #selector(openInNewPaneBelow(_:)),
+             #selector(openSelectionInNewWindow(_:)):
+            return hasSelection && selectedItems.allSatisfy {
+                $0.isDirectory || (!$0.isDirectory && $0.url.isFileURL && ArchiveReader.isBrowsableArchiveFile($0.url))
+            }
+        case #selector(addSelectionToFavorites(_:)):
+            return !isArchiveView && hasSelection && selectedItems.allSatisfy { $0.isDirectory && LocationURL.isLocal($0.url) }
+        case #selector(goToEnclosingFolder(_:)):
+            if isArchiveView { return folder.flatMap(ArchiveReader.parent(of:)) != nil }
+            if isRecentView { return false }
+            return (folder?.path ?? "/") != "/"
         case #selector(showOriginal(_:)):
-            return selectedItems.contains { $0.isAlias || $0.isSymbolicLink }
-        case #selector(newFolder(_:)), #selector(refresh(_:)), #selector(openTerminalHere(_:)):
+            return !isArchiveView && selectedItems.contains { $0.isAlias || $0.isSymbolicLink }
+        case #selector(newFolder(_:)):
+            return folder != nil && !isVirtualView
+        case #selector(refresh(_:)):
+            return folder != nil
+        case #selector(openTerminalHere(_:)):
+            if isArchiveView { return activeArchiveURL != nil }
+            if isRecentView { return selectedItems.count == 1 && selectedItems[0].isDirectory }
             return folder != nil
         case #selector(showInFinder(_:)), #selector(getInfo(_:)), #selector(copyPath(_:)):
+            if isArchiveView { return activeArchiveURL != nil }
+            if isRecentView { return hasSelection }
             return hasSelection || folder != nil
         case #selector(selectAll(_:)):
             return !allDisplayedItems.isEmpty
@@ -535,8 +719,12 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
             menuItem.state = column.isHidden ? .off : .on
             return column !== outline.tableColumns.first
         case #selector(applyFinderTag(_:)), #selector(openUsingApplication(_:)), #selector(chooseApplication(_:)),
-             #selector(openSelection(_:)), #selector(toggleQuickLook(_:)), #selector(duplicateSelection(_:)),
-             #selector(makeAlias(_:)), #selector(copy(_:)), #selector(cut(_:)):
+             #selector(duplicateSelection(_:)), #selector(makeAlias(_:)), #selector(cut(_:)):
+            return hasSelection && !isArchiveView
+        case #selector(toggleQuickLook(_:)):
+            if isArchiveView { return selectedItems.contains { !$0.isDirectory && !$0.isSymbolicLink } }
+            return hasSelection
+        case #selector(openSelection(_:)), #selector(copy(_:)):
             return hasSelection
         default:
             return true

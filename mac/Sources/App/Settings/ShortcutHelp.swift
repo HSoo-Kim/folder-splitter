@@ -108,13 +108,15 @@ final class ShortcutHelpModel: ObservableObject {
             "タブをファイル一覧の端にドラッグすると分割、中央にドラッグすると移動します。Esc でキャンセルします。"
         ))
         add(.tabs, "⌘T", tr("New tab", "새 탭", "新建标签页", "新しいタブ"))
-        add(.tabs, tr("Middle-click / ⌘-double-click / ⌃⌘O", "가운데 클릭 / ⌘-더블 클릭 / ⌃⌘O", "中键点击 / ⌘-双击 / ⌃⌘O", "中クリック / ⌘-ダブルクリック / ⌃⌘O"),
+        add(.tabs, tr("Middle-click / ⌘-double-click / ⌘↩ / ⌃↩ / ⌃⌘O", "가운데 클릭 / ⌘-더블 클릭 / ⌘↩ / ⌃↩ / ⌃⌘O", "中键点击 / ⌘-双击 / ⌘↩ / ⌃↩ / ⌃⌘O", "中クリック / ⌘-ダブルクリック / ⌘↩ / ⌃↩ / ⌃⌘O"),
             tr("Open folder in a background or new tab", "폴더를 백그라운드 또는 새 탭에서 열기", "在后台或新标签页中打开文件夹", "フォルダーを背景タブまたは新しいタブで開く"))
         add(.tabs, "⌘W / " + tr("Middle-click", "가운데 클릭", "中键点击", "中クリック"),
             tr("Close tab (press again in an empty pane to close that split)", "탭 닫기 (빈 영역에서 다시 누르면 해당 분할 닫기)", "关闭标签页（在空窗格中再按一次关闭该窗格）", "タブを閉じる（空のペインでもう一度押すとペインを閉じる）"))
         add(.tabs, "⇧⌘T", tr("Reopen the last closed tab, group, or split", "마지막으로 닫은 탭, 그룹 또는 분할 복원", "重新打开最后关闭的标签页、组或窗格", "最後に閉じたタブ・グループ・ペインを復元"))
         add(.tabs, "⌃⇥ / ⌃⇧⇥", tr("Switch tabs", "탭 전환", "切换标签页", "タブの切り替え"))
         add(.tabs, "⇧⌘[ / ⇧⌘]", tr("Previous / next tab", "이전 / 다음 탭", "上一个 / 下一个标签页", "前 / 次のタブ"))
+        add(.tabs, "⌃⇧PgUp / ⌃⇧PgDn", tr("Reorder active tab (crosses group boundary)", "현재 탭 순서 이동 (그룹 경계 이동 포함)", "调整当前标签页顺序（跨组边界）", "現在のタブを並べ替え（グループ境界も移動）"))
+        add(.tabs, "⌃⇧F6", tr("Focus tab strip (←/→ select, ↩/Space open, Esc leave)", "탭 표시줄로 포커스 이동 (←/→ 선택, ↩/스페이스 열기, Esc 해제)", "聚焦标签栏（←/→ 选择，↩/空格 打开，Esc 退出）", "タブバーにフォーカス移動（←/→ 選択、↩/スペース 開く、Esc 解除）"))
         add(.tabs, "⌥⇧C", tr("Add a new tab to the active group", "현재 그룹에 새 탭 추가", "在当前组中新建标签页", "現在のグループに新しいタブを追加"))
         add(.tabs, "⌥⇧W", tr("Close the active group", "현재 그룹 닫기", "关闭当前组", "現在のグループを閉じる"))
 
@@ -147,8 +149,8 @@ final class ShortcutHelpModel: ObservableObject {
         add(.files, "⌃⇧. / ⇧⌘.", tr("Toggle hidden server items / hidden local files", "서버 숨김 항목 / 로컬 숨김 파일 표시 전환", "切换服务器隐藏项目 / 本地隐藏文件显示", "サーバーの隠し項目 / ローカルの隠しファイルの表示を切り替え"))
         add(.files, "⌘Z", tr("Undo / restore the last deletion in this server folder", "실행 취소 / 현재 서버 폴더에서 방금 삭제한 항목 복원", "撤销 / 还原此服务器文件夹中刚删除的项目", "元に戻す / 現在のサーバーフォルダーの削除を復元"))
         add(.files, tr("Space", "스페이스", "空格", "スペース") + " / ⌘Y", tr("Quick Look", "훑어보기", "快速查看", "クイックルック"))
-        add(.files, "⌥P / ⇧⌘P", tr("Show / hide the preview pane", "미리보기 칸 표시 / 숨기기", "显示 / 隐藏预览窗格", "プレビューペインの表示 / 非表示"))
-        add(.files, "⌥⌘C / ⇧⌘C", tr("Copy the selected items’ paths", "선택 항목 경로 복사", "复制所选项目的路径", "選択した項目のパスをコピー"))
+        add(.files, "⇧⌘P / ⌥P", tr("Show / hide the preview pane", "미리보기 칸 표시 / 숨기기", "显示 / 隐藏预览窗格", "プレビューペインの表示 / 非表示"))
+        add(.files, "⌥⌘C", tr("Copy the selected items’ paths", "선택 항목 경로 복사", "复制所选项目的路径", "選択した項目のパスをコピー"))
         add(.files, "⌃⌥C / ⌃⌥X", tr("Copy / move selection to the other pane", "선택 항목을 다른 영역으로 복사 / 이동", "将所选项目复制 / 移动到另一个窗格", "選択した項目を別のペインへコピー / 移動"))
         add(.files, "⌃⌥O", tr("Open the current folder in the other pane", "현재 폴더를 다른 영역에서 열기", "在另一个窗格中打开当前文件夹", "現在のフォルダーを別のペインで開く"))
         add(.files, "⌘I", tr("Get Info", "정보 가져오기", "显示简介", "情報を見る"))

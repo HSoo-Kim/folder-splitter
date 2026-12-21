@@ -236,7 +236,7 @@ final class FileOutlineView: NSOutlineView {
         let hitSelected = hitFileNode && selectedRowIndexes.contains(clickedRow)
 
         if let owner {
-            if event.clickCount >= 2 {
+            if event.clickCount >= 2 || owner.isArchiveView {
                 FileDragAccumulator.shared.clear()
             } else {
                 FileDragAccumulator.shared.mouseDown(in: owner, commandHeld: commandHeld, hitSelectedItem: hitSelected)
@@ -246,7 +246,7 @@ final class FileOutlineView: NSOutlineView {
         didStartDragInMouseDown = false
         super.mouseDown(with: event)
 
-        if let owner, event.clickCount < 2, !didStartDragInMouseDown {
+        if let owner, !owner.isArchiveView, event.clickCount < 2, !didStartDragInMouseDown {
             FileDragAccumulator.shared.mouseUp(in: owner, commandClickOnItem: commandHeld && hitFileNode)
         }
         didStartDragInMouseDown = false
@@ -255,17 +255,32 @@ final class FileOutlineView: NSOutlineView {
     override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
         didStartDragInMouseDown = true
         var allItems = items
-        if let owner {
+        if let owner, !owner.isArchiveView {
             let extracted: [URL] = items.compactMap { ($0.item as? URL) ?? (($0.item as? NSURL) as URL?) }
             let initialURLs = extracted.isEmpty ? owner.selectedURLs : extracted
             let extras = FileDragAccumulator.shared.additionalURLs(for: owner, draggedURLs: initialURLs)
             if !extras.isEmpty {
                 let anchorFrame = items.first?.draggingFrame ?? NSRect(x: 0, y: 0, width: 120, height: 22)
-                for (offset, url) in extras.enumerated() {
+                var offset = 0
+                for url in extras where LocationURL.isLocal(url) {
+                    offset += 1
                     let dragItem = NSDraggingItem(pasteboardWriter: url as NSURL)
                     let icon = NSWorkspace.shared.icon(forFile: url.path)
                     icon.size = NSSize(width: 20, height: 20)
-                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset + 1) * 4, dy: CGFloat(offset + 1) * 4)
+                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset) * 4, dy: CGFloat(offset) * 4)
+                    dragItem.setDraggingFrame(shifted, contents: icon)
+                    allItems.append(dragItem)
+                }
+                let extraRemote = extras.filter(LocationURL.isSFTP(_:))
+                if !extraRemote.isEmpty,
+                   let data = try? JSONEncoder().encode(extraRemote.map(LocationURL.serialize(_:))) {
+                    offset += 1
+                    let pbItem = NSPasteboardItem()
+                    pbItem.setData(data, forType: .folderSplitterRemoteItems)
+                    let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
+                    let icon = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil) ?? NSImage()
+                    icon.size = NSSize(width: 20, height: 20)
+                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset) * 4, dy: CGFloat(offset) * 4)
                     dragItem.setDraggingFrame(shifted, contents: icon)
                     allItems.append(dragItem)
                 }
@@ -333,7 +348,7 @@ final class FileCollectionView: NSCollectionView {
         let hitSelected = hitPath.map { selectionIndexPaths.contains($0) } ?? false
 
         if let owner {
-            if event.clickCount >= 2 {
+            if event.clickCount >= 2 || owner.isArchiveView {
                 FileDragAccumulator.shared.clear()
             } else {
                 FileDragAccumulator.shared.mouseDown(in: owner, commandHeld: commandHeld, hitSelectedItem: hitSelected)
@@ -343,7 +358,7 @@ final class FileCollectionView: NSCollectionView {
         didStartDragInMouseDown = false
         super.mouseDown(with: event)
 
-        if let owner, event.clickCount < 2, !didStartDragInMouseDown {
+        if let owner, !owner.isArchiveView, event.clickCount < 2, !didStartDragInMouseDown {
             FileDragAccumulator.shared.mouseUp(in: owner, commandClickOnItem: commandHeld && hitPath != nil)
         }
         didStartDragInMouseDown = false
@@ -355,17 +370,32 @@ final class FileCollectionView: NSCollectionView {
     override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
         didStartDragInMouseDown = true
         var allItems = items
-        if let owner {
+        if let owner, !owner.isArchiveView {
             let extracted: [URL] = items.compactMap { ($0.item as? URL) ?? (($0.item as? NSURL) as URL?) }
             let initialURLs = extracted.isEmpty ? owner.selectedURLs : extracted
             let extras = FileDragAccumulator.shared.additionalURLs(for: owner, draggedURLs: initialURLs)
             if !extras.isEmpty {
                 let anchorFrame = items.first?.draggingFrame ?? NSRect(x: 0, y: 0, width: 64, height: 64)
-                for (offset, url) in extras.enumerated() {
+                var offset = 0
+                for url in extras where LocationURL.isLocal(url) {
+                    offset += 1
                     let dragItem = NSDraggingItem(pasteboardWriter: url as NSURL)
                     let icon = NSWorkspace.shared.icon(forFile: url.path)
                     icon.size = NSSize(width: 32, height: 32)
-                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset + 1) * 6, dy: CGFloat(offset + 1) * 6)
+                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset) * 6, dy: CGFloat(offset) * 6)
+                    dragItem.setDraggingFrame(shifted, contents: icon)
+                    allItems.append(dragItem)
+                }
+                let extraRemote = extras.filter(LocationURL.isSFTP(_:))
+                if !extraRemote.isEmpty,
+                   let data = try? JSONEncoder().encode(extraRemote.map(LocationURL.serialize(_:))) {
+                    offset += 1
+                    let pbItem = NSPasteboardItem()
+                    pbItem.setData(data, forType: .folderSplitterRemoteItems)
+                    let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
+                    let icon = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil) ?? NSImage()
+                    icon.size = NSSize(width: 32, height: 32)
+                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset) * 6, dy: CGFloat(offset) * 6)
                     dragItem.setDraggingFrame(shifted, contents: icon)
                     allItems.append(dragItem)
                 }
@@ -1136,7 +1166,7 @@ extension FileListViewController: NSOutlineViewDataSource, NSOutlineViewDelegate
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { selectionDidChange() }
 
     func beginInlineRename(expectedURL: URL? = nil) {
-        guard renameURL == nil else { return }
+        guard renameURL == nil, !isArchiveView else { return }
         if loadState == .loading {
             renameAfterLoadURL = expectedURL ?? (selectedURLs.count == 1 ? selectedURLs.first : nil)
             return
