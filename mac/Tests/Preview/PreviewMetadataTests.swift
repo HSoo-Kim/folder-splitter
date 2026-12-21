@@ -70,3 +70,82 @@ private struct PreviewFixture {
     #expect(metadata.dimensions == nil)
     #expect(metadata.poster == nil)
 }
+
+@Test func posixPermissionsFormattingMatchesOctalAndSymbolicNotation() {
+    #expect(PreviewMetadata.formatPosixPermissions(0o644) == "rw-r--r-- (0644)")
+    #expect(PreviewMetadata.formatPosixPermissions(0o755) == "rwxr-xr-x (0755)")
+    #expect(PreviewMetadata.formatPosixPermissions(0o100600) == "rw------- (0600)")
+    #expect(PreviewMetadata.formatPosixPermissions(0o4755) == "rwsr-xr-x (4755)")
+    #expect(PreviewMetadata.formatPosixPermissions(0o1777) == "rwxrwxrwt (1777)")
+}
+
+@Test func durationFormattingHandlesShortAndHourLengths() {
+    #expect(PreviewMetadata.formatDuration(0) == "0:00")
+    #expect(PreviewMetadata.formatDuration(65) == "1:05")
+    #expect(PreviewMetadata.formatDuration(3661) == "1:01:01")
+}
+
+@Suite(.serialized)
+struct RemotePreviewMetadataTests {
+    @Test func remotePreviewMetadataFormatsServerAliasPathAndPermissionsWithoutLocalFS() throws {
+        let previousLang = Loc.language
+        Loc.language = .english
+        defer { Loc.language = previousLang }
+
+        let url = try #require(LocationURL.sftpURL(alias: "prod-web", posixPath: "/var/log/app #1.log"))
+        let mtime = Date(timeIntervalSince1970: 1_700_000_000)
+        let entry = SftpEntry(name: "app #1.log", isDirectory: false, size: 2048, modifiedUTC: mtime, isLink: false, permissions: 0o640)
+        let metadata = PreviewMetadata.fromRemote(url: url, alias: "prod-web", posixPath: "/var/log/app #1.log", entry: entry)
+
+        #expect(metadata.isRemote == true)
+        #expect(metadata.isFolder == false)
+        #expect(metadata.name == "app #1.log")
+        #expect(metadata.serverAlias == "prod-web")
+        #expect(metadata.remotePath == "/var/log/app #1.log")
+        #expect(metadata.size == 2048)
+        #expect(metadata.posixPermissions == 0o640)
+
+        let rows = Dictionary(uniqueKeysWithValues: metadata.detailRows)
+        #expect(rows["Name"] == "app #1.log")
+        #expect(rows["Server"] == "Server · prod-web")
+        #expect(rows["Path"] == "/var/log/app #1.log")
+        #expect(rows["Size"] == "2 KB")
+        #expect(rows["Permissions"] == "rw-r----- (0640)")
+
+        // Verify recursiveSize never touches local FS for sftp:// URLs
+        let remoteFolderSize = PreviewMetadata.recursiveSize(url)
+        #expect(remoteFolderSize.bytes == 0)
+        #expect(remoteFolderSize.count == 0)
+        #expect(remoteFolderSize.error == nil)
+    }
+
+    @Test func remotePreviewMetadataHandlesRemoteFoldersAndSymlinks() throws {
+        let previousLang = Loc.language
+        Loc.language = .english
+        defer { Loc.language = previousLang }
+
+        let folderURL = try #require(LocationURL.sftpURL(alias: "dev", posixPath: "/srv/releases"))
+        let folderEntry = SftpEntry(name: "releases", isDirectory: true, size: 4096, modifiedUTC: Date(), isLink: false, permissions: 0o755)
+        let folderMeta = PreviewMetadata.fromRemote(url: folderURL, alias: "dev", posixPath: "/srv/releases", entry: folderEntry)
+        #expect(folderMeta.isFolder == true)
+        #expect(folderMeta.kind == "Folder")
+        #expect(!folderMeta.detailRows.contains(where: { $0.0 == "Size" }))
+
+        let linkURL = try #require(LocationURL.sftpURL(alias: "dev", posixPath: "/srv/current"))
+        let linkEntry = SftpEntry(name: "current", isDirectory: false, size: 12, modifiedUTC: Date(), isLink: true, permissions: 0o777)
+        let linkMeta = PreviewMetadata.fromRemote(url: linkURL, alias: "dev", posixPath: "/srv/current", entry: linkEntry)
+        #expect(linkMeta.isLink == true)
+        #expect(linkMeta.kind == "Symbolic link")
+    }
+}
+
+@MainActor @Test func dockablePreviewDropZoneMatchesRightThirdThreshold() {
+    let host = NSRect(x: 100, y: 100, width: 1200, height: 800)
+    // Right edge zone width = min(320, 1200 / 3) = 320 -> x in [980, 1300]
+    #expect(PreviewDockableWindowController.shouldDock(at: NSPoint(x: 1150, y: 500), hostFrame: host, previewWidth: 320) == true)
+    #expect(PreviewDockableWindowController.shouldDock(at: NSPoint(x: 985, y: 500), hostFrame: host, previewWidth: 320) == true)
+    #expect(PreviewDockableWindowController.shouldDock(at: NSPoint(x: 900, y: 500), hostFrame: host, previewWidth: 320) == false)
+    // Capped at host.width / 3 = 400 even when previewWidth is huge
+    #expect(PreviewDockableWindowController.shouldDock(at: NSPoint(x: 850, y: 500), hostFrame: host, previewWidth: 700) == false)
+    #expect(PreviewDockableWindowController.shouldDock(at: NSPoint(x: 950, y: 500), hostFrame: host, previewWidth: 700) == true)
+}
