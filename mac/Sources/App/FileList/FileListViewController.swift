@@ -658,9 +658,14 @@ final class FileListViewController: NSViewController {
     }
 
     func applyViewSettings(_ settings: FolderViewSettings) {
+        let groupingChanged = viewSettings.groupBy != settings.groupBy
+        let needsGroupingBuild = !settings.viewMode.isIconBased && settings.groupBy != .none && groupNodes.isEmpty && !roots.isEmpty
+        if (groupingChanged || needsGroupingBuild), pendingSelection == nil, !selectedURLs.isEmpty {
+            pendingSelection = selectedURLs
+        }
         viewSettings = settings
         if let folder { AppServices.shared.viewMemory.setViewSettings(settings, for: folder) }
-        updateAppearance()
+        updateAppearance(deferOutlineReload: groupingChanged || needsGroupingBuild)
         rebuildPresentation()
     }
 
@@ -829,7 +834,7 @@ final class FileListViewController: NSViewController {
         }
     }
 
-    private func updateAppearance() {
+    private func updateAppearance(deferOutlineReload: Bool = false) {
         guard isViewLoaded else { return }
         guard renameURL == nil else {
             inlineRenameNeedsAppearance = true
@@ -873,12 +878,24 @@ final class FileListViewController: NSViewController {
         outline.headerView?.needsDisplay = true
         outline.cornerView?.needsDisplay = true
         outline.needsDisplay = true
-        outline.reloadData()
-        let selection = selectedURLs
-        applyingSelection = true
-        collection.reloadData()
-        applyingSelection = false
-        applySelection(selection)
+        let deferReload = deferOutlineReload || (isGrouped && groupNodes.isEmpty && !roots.isEmpty)
+        if deferReload {
+            if pendingSelection == nil && !selectedURLs.isEmpty {
+                pendingSelection = selectedURLs
+            }
+            let selection = pendingSelection ?? selectedURLs
+            applyingSelection = true
+            collection.reloadData()
+            applyingSelection = false
+            if isIconView { applySelection(selection) }
+        } else {
+            outline.reloadData()
+            let selection = selectedURLs
+            applyingSelection = true
+            collection.reloadData()
+            applyingSelection = false
+            applySelection(selection)
+        }
         refreshSelectionAppearance()
     }
 
@@ -900,7 +917,7 @@ final class FileListViewController: NSViewController {
             scroll.isHidden = true
             iconScroll.isHidden = true
             message.stringValue = reason
-            privacy.isHidden = !(reason.contains(tr("Privacy", "개인정보 보호")))
+            privacy.isHidden = !(reason.contains(tr("Privacy", "개인정보 보호", "隐私", "プライバシー")))
             stateStack.isHidden = false
         case .loaded where roots.isEmpty:
             message.stringValue = filterText.isEmpty

@@ -141,16 +141,19 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         alert.informativeText = urls.count == 1
             ? uiText("This cannot be undone. This item and all of its contents will be deleted immediately.")
             : uiText("This cannot be undone. Selected items and all of their contents will be deleted immediately.")
-        alert.addButton(withTitle: uiText("Delete permanently"))
-        alert.addButton(withTitle: uiText("Cancel"))
+        let cancelButton = alert.addButton(withTitle: uiText("Cancel"))
+        cancelButton.keyEquivalent = "\r"
+        let deleteButton = alert.addButton(withTitle: uiText("Delete permanently"))
+        deleteButton.keyEquivalent = ""
+        deleteButton.hasDestructiveAction = true
         let runDelete: () -> Void = { [weak self] in
             self?.performFileOperation { await AppServices.shared.fileOperations.deletePermanently(urls) }
         }
         if let window = view.window {
             alert.beginSheetModal(for: window) { response in
-                if response == .alertFirstButtonReturn { runDelete() }
+                if response == .alertSecondButtonReturn { runDelete() }
             }
-        } else if alert.runModal() == .alertFirstButtonReturn {
+        } else if alert.runModal() == .alertSecondButtonReturn {
             runDelete()
         }
     }
@@ -304,7 +307,7 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         let destination = selectedItems.count == 1 && selectedItems[0].isDirectory ? selectedItems[0].url : folder
         guard let destination else { return }
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            presentError(tr("Terminal could not be found.", "터미널을 찾을 수 없습니다.")); return
+            presentError(tr("Terminal could not be found.", "터미널을 찾을 수 없습니다.", "找不到终端。", "ターミナルが見つかりませんでした。")); return
         }
         openWithApplication(terminal, urls: [destination])
     }
@@ -471,23 +474,34 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
             menuItem.state = viewSettings.sortKey == SortKey.allCases[menuItem.tag] ? .on : .off
             return folder != nil
         case #selector(toggleSortDirection(_:)):
-            menuItem.title = viewSettings.ascending ? tr("Sort Descending", "내림차순 정렬") : tr("Sort Ascending", "오름차순 정렬")
+            menuItem.title = viewSettings.ascending
+                ? tr("Sort Descending", "내림차순 정렬", "降序排序", "降順で並べ替え")
+                : tr("Sort Ascending", "오름차순 정렬", "升序排序", "昇順で並べ替え")
             return folder != nil
         case #selector(renameSelection(_:)), #selector(bulkRename(_:)):
             menuItem.title = count > 1 ? uiText("Rename {0} items", "\(count)") + "…" : uiText("Rename") + "…"
             return hasSelection
         case #selector(moveToTrash(_:)):
-            menuItem.title = count > 1 ? tr("Move \(count) Items to Trash", "항목 \(count)개를 휴지통으로 이동") : uiText("Move to Trash")
+            menuItem.title = count > 1
+                ? tr("Move \(count) Items to Trash", "항목 \(count)개를 휴지통으로 이동", "将 \(count) 个项目移到废纸篓", "\(count) 項目をゴミ箱に入れる")
+                : uiText("Move to Trash")
             return hasSelection
         case #selector(deletePermanently(_:)):
             return hasSelection
         case #selector(compressSelection(_:)):
-            menuItem.title = count == 1 ? tr("Compress “\(selectedURLs[0].lastPathComponent)”", "‘\(selectedURLs[0].lastPathComponent)’ 압축") : tr("Compress \(count) Items", "항목 \(count)개 압축")
+            menuItem.title = count == 1
+                ? tr("Compress “\(selectedURLs[0].lastPathComponent)”", "‘\(selectedURLs[0].lastPathComponent)’ 압축", "压缩“\(selectedURLs[0].lastPathComponent)”", "「\(selectedURLs[0].lastPathComponent)」を圧縮")
+                : tr("Compress \(count) Items", "항목 \(count)개 압축", "压缩 \(count) 个项目", "\(count) 項目を圧縮")
             return hasSelection
         case #selector(extractArchive(_:)):
             return selectedArchiveURL != nil
         case #selector(newFolderWithSelection(_:)):
-            menuItem.title = tr("New Folder with Selection (\(count) Items)", "선택 항목을 포함한 새로운 폴더(항목 \(count)개)")
+            menuItem.title = tr(
+                "New Folder with Selection (\(count) Items)",
+                "선택 항목을 포함한 새로운 폴더(항목 \(count)개)",
+                "用所选项目新建文件夹（\(count) 个项目）",
+                "選択項目から新規フォルダー（\(count) 項目）"
+            )
             return hasSelection && folder != nil
         case #selector(paste(_:)):
             if !FileListClipboard.remoteURLs.isEmpty {
@@ -495,7 +509,9 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
                 return folder != nil
             }
             let urls = FileListClipboard.urls
-            menuItem.title = NSPasteboard.general.string(forType: FileListClipboard.cutType) == "1" ? tr("Move Items Here", "항목을 여기로 이동") : tr("Paste Items", "항목 붙여넣기")
+            menuItem.title = NSPasteboard.general.string(forType: FileListClipboard.cutType) == "1"
+                ? tr("Move Items Here", "항목을 여기로 이동", "将项目移到这里", "項目をここに移動")
+                : tr("Paste Items", "항목 붙여넣기", "粘贴项目", "項目をペースト")
             return folder != nil && !urls.isEmpty
         case #selector(pasteAsMove(_:)):
             return folder != nil && !FileListClipboard.urls.isEmpty

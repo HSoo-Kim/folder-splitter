@@ -6,19 +6,21 @@ enum FinderTags {
     struct Tag: Sendable {
         let name: String
         let korean: String
+        let chinese: String
+        let japanese: String
         let color: Int
-        var title: String { tr(name, korean) }
+        var title: String { tr(name, korean, chinese, japanese) }
         var record: String { "\(title)\n\(color)" }
     }
 
     static let values = [
-        Tag(name: "Red", korean: "빨간색", color: 6),
-        Tag(name: "Orange", korean: "주황색", color: 7),
-        Tag(name: "Yellow", korean: "노란색", color: 5),
-        Tag(name: "Green", korean: "초록색", color: 2),
-        Tag(name: "Blue", korean: "파란색", color: 4),
-        Tag(name: "Purple", korean: "보라색", color: 3),
-        Tag(name: "Gray", korean: "회색", color: 1)
+        Tag(name: "Red", korean: "빨간색", chinese: "红色", japanese: "赤", color: 6),
+        Tag(name: "Orange", korean: "주황색", chinese: "橙色", japanese: "オレンジ", color: 7),
+        Tag(name: "Yellow", korean: "노란색", chinese: "黄色", japanese: "黄", color: 5),
+        Tag(name: "Green", korean: "초록색", chinese: "绿色", japanese: "緑", color: 2),
+        Tag(name: "Blue", korean: "파란색", chinese: "蓝色", japanese: "青", color: 4),
+        Tag(name: "Purple", korean: "보라색", chinese: "紫色", japanese: "紫", color: 3),
+        Tag(name: "Gray", korean: "회색", chinese: "灰色", japanese: "グレー", color: 1)
     ]
     static let attribute = "com.apple.metadata:_kMDItemUserTags"
 
@@ -44,7 +46,12 @@ enum FinderTags {
         data.count = count
         guard let tags = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String] else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSPropertyListReadCorruptError,
-                          userInfo: [NSLocalizedDescriptionKey: tr("The existing Finder tags could not be read.", "기존 Finder 태그를 읽을 수 없습니다.")])
+                          userInfo: [NSLocalizedDescriptionKey: tr(
+                              "The existing Finder tags could not be read.",
+                              "기존 Finder 태그를 읽을 수 없습니다.",
+                              "无法读取现有的访达标签。",
+                              "既存の Finder タグを読み取れませんでした。"
+                          )])
         }
         return tags
     }
@@ -219,9 +226,9 @@ extension FileListViewController: NSMenuDelegate {
     @objc func openInNewPaneBelow(_ sender: Any?) { openItems(selectedURLs, disposition: .newPane(.bottom)) }
 
     private func openWithMenu() -> NSMenu {
-        let menu = NSMenu(title: tr("Open With", "다음으로 열기"))
+        let menu = NSMenu(title: tr("Open With", "다음으로 열기", "打开方式", "このアプリケーションで開く"))
         let urls = selectedURLs
-        addCommand(tr("Other…", "기타…"), #selector(chooseApplication(_:)), to: menu)
+        addCommand(tr("Other…", "기타…", "其他…", "その他…"), #selector(chooseApplication(_:)), to: menu)
         Task { [weak self, weak menu] in
             let entries = await Task.detached(priority: .userInitiated) { () -> [(URL, String, Bool)] in
                 guard let first = urls.first else { return [] }
@@ -242,7 +249,9 @@ extension FileListViewController: NSMenuDelegate {
             guard let self, let menu else { return }
             menu.removeAllItems()
             for entry in entries {
-                let title = entry.2 ? tr("\(entry.1) (default)", "\(entry.1)(기본)") : entry.1
+                let title = entry.2
+                    ? tr("\(entry.1) (default)", "\(entry.1)(기본)", "\(entry.1)（默认）", "\(entry.1)（デフォルト）")
+                    : entry.1
                 let item = self.addCommand(title, #selector(self.openUsingApplication(_:)), to: menu)
                 item.representedObject = entry.0
                 func setIcon(_ image: NSImage) {
@@ -253,7 +262,7 @@ extension FileListViewController: NSMenuDelegate {
                 if let image = FileListIconCache.shared.applicationImage(for: entry.0, completion: setIcon) { setIcon(image) }
             }
             if !entries.isEmpty { menu.addItem(.separator()) }
-            self.addCommand(tr("Other…", "기타…"), #selector(self.chooseApplication(_:)), to: menu)
+            self.addCommand(tr("Other…", "기타…", "其他…", "その他…"), #selector(self.chooseApplication(_:)), to: menu)
             menu.update()
         }
         return menu
@@ -268,8 +277,8 @@ extension FileListViewController: NSMenuDelegate {
         guard let window = view.window, !selectedURLs.isEmpty else { return }
         let urls = selectedURLs
         let panel = NSOpenPanel()
-        panel.title = tr("Choose an Application", "응용 프로그램 선택")
-        panel.prompt = tr("Open", "열기")
+        panel.title = tr("Choose an Application", "응용 프로그램 선택", "选择应用程序", "アプリケーションを選択")
+        panel.prompt = tr("Open", "열기", "打开", "開く")
         panel.allowedContentTypes = [.application]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -282,7 +291,7 @@ extension FileListViewController: NSMenuDelegate {
     }
 
     private func finderTagsMenu() -> NSMenu {
-        let menu = NSMenu(title: tr("Tags", "태그"))
+        let menu = NSMenu(title: tr("Tags", "태그", "标签", "タグ"))
         for (index, tag) in FinderTags.values.enumerated() {
             let item = addCommand(tag.title, #selector(applyFinderTag(_:)), to: menu)
             item.tag = index

@@ -20,7 +20,12 @@ extension FileListViewController {
             for item in items {
                 if let target = await FileListReader.resolvedFolder(item) { self.host?.open(target, disposition: disposition) }
                 else if !NSWorkspace.shared.open(item.url) {
-                    self.presentError(tr("“\(item.name)” couldn’t be opened. Choose an application using Open With.", "“\(item.name)”을(를) 열 수 없습니다. ‘다음으로 열기’에서 응용 프로그램을 선택하십시오."))
+                    self.presentError(tr(
+                        "“\(item.name)” couldn’t be opened. Choose an application using Open With.",
+                        "“\(item.name)”을(를) 열 수 없습니다. ‘다음으로 열기’에서 응용 프로그램을 선택하십시오.",
+                        "无法打开“\(item.name)”。请使用“打开方式”选择应用程序。",
+                        "「\(item.name)」を開けませんでした。「このアプリケーションで開く」からアプリを選択してください。"
+                    ))
                 }
             }
         }

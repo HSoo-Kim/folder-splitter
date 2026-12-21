@@ -628,7 +628,7 @@ final class BulkRenameSheetController: NSWindowController, NSTextFieldDelegate, 
             }
             let entry = grouped[key]?.first(where: { $0.name == leaf })
                 ?? SftpEntry(name: leaf, isDirectory: change.item.hasDirectoryPath, size: 0, modifiedUTC: Date())
-            let temp = "fs-rename-tmp-\(UUID().uuidString.prefix(8))-\(leaf)"
+            let temp = ".fs-rename-tmp-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
             staged.append(Pending(alias: remote.alias, directory: directory, entry: entry, tempName: temp, finalName: change.newName))
         }
 

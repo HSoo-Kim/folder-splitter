@@ -110,7 +110,7 @@ final class CustomColorsSheetController: NSWindowController {
         previewView.setAccessibilityLabel(uiText("Custom colors"))
         container.addArrangedSubview(previewView)
         NSLayoutConstraint.activate([
-            previewView.widthAnchor.constraint(equalToConstant: 600),
+            previewView.widthAnchor.constraint(greaterThanOrEqualToConstant: 600),
             previewView.heightAnchor.constraint(equalToConstant: 220),
             previewView.widthAnchor.constraint(equalTo: container.widthAnchor)
         ])
@@ -141,6 +141,11 @@ final class CustomColorsSheetController: NSWindowController {
         footer.translatesAutoresizingMaskIntoConstraints = false
         container.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
+
+        root.layoutSubtreeIfNeeded()
+        let fit = container.fittingSize
+        window.setContentSize(NSSize(width: max(648, ceil(fit.width) + Metrics.l * 2),
+                                     height: max(window.contentLayoutRect.height, ceil(fit.height) + Metrics.l * 2)))
     }
 
     private func makeSectionLabel(_ text: String) -> NSTextField {

@@ -423,31 +423,31 @@ final class FileCloudBadgeView: NSImageView {
             return
         case .dropboxSynced:
             symbol = "checkmark.circle.fill"
-            label = tr("Up to date", "최신 상태")
+            label = tr("Up to date", "최신 상태", "已是最新", "最新")
             tint = .systemGreen
         case .dropboxOnlineOnly:
             symbol = "icloud"
-            label = tr("Online-only", "온라인 전용")
+            label = tr("Online-only", "온라인 전용", "仅限联机", "オンラインのみ")
             tint = Palette.muted
         case .dropboxIgnored:
             symbol = "minus.circle.fill"
-            label = tr("Ignored by Dropbox", "Dropbox에서 무시됨")
+            label = tr("Ignored by Dropbox", "Dropbox에서 무시됨", "已由 Dropbox 忽略", "Dropbox により無視")
             tint = Palette.muted
         case .cloudNotDownloaded:
             symbol = "icloud.and.arrow.down"
-            label = tr("Not downloaded", "다운로드되지 않음")
+            label = tr("Not downloaded", "다운로드되지 않음", "尚未下载", "未ダウンロード")
             tint = Palette.muted
         case .cloudDownloading:
             symbol = "arrow.down.circle"
-            label = tr("Downloading", "다운로드 중")
+            label = tr("Downloading", "다운로드 중", "正在下载", "ダウンロード中")
             tint = Palette.accent
         case .cloudUploading:
             symbol = "arrow.up.circle"
-            label = tr("Uploading", "업로드 중")
+            label = tr("Uploading", "업로드 중", "正在上传", "アップロード中")
             tint = Palette.accent
         case .cloudConflict:
             symbol = "exclamationmark.triangle.fill"
-            label = tr("Conflict", "충돌")
+            label = tr("Conflict", "충돌", "冲突", "競合")
             tint = Palette.errorText
         }
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
