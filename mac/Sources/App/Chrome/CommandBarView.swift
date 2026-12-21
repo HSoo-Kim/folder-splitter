@@ -19,6 +19,7 @@ struct CommandBarState: Equatable {
 
 @MainActor
 protocol CommandBarViewDelegate: AnyObject {
+    func commandBarWillExecuteFileAction(_ bar: CommandBarView)
     func commandBarDidRequestNewFolder(_ bar: CommandBarView)
     func commandBarDidRequestCut(_ bar: CommandBarView)
     func commandBarDidRequestCopy(_ bar: CommandBarView)
@@ -43,16 +44,46 @@ protocol CommandBarViewDelegate: AnyObject {
 }
 
 extension CommandBarViewDelegate {
-    func commandBarDidRequestNewFolder(_ bar: CommandBarView) { NSApp.sendAction(#selector(FileCommands.newFolder(_:)), to: nil, from: bar) }
-    func commandBarDidRequestCut(_ bar: CommandBarView) { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: bar) }
-    func commandBarDidRequestCopy(_ bar: CommandBarView) { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: bar) }
-    func commandBarDidRequestPaste(_ bar: CommandBarView) { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: bar) }
-    func commandBarDidRequestRename(_ bar: CommandBarView) { NSApp.sendAction(#selector(FileCommands.renameSelection(_:)), to: nil, from: bar) }
-    func commandBarDidRequestDelete(_ bar: CommandBarView) { NSApp.sendAction(#selector(FileCommands.moveToTrash(_:)), to: nil, from: bar) }
+    func commandBarWillExecuteFileAction(_ bar: CommandBarView) {}
+
+    private func prepareFileAction(_ bar: CommandBarView) {
+        if let window = bar.window, window.firstResponder is NSText {
+            window.makeFirstResponder(nil)
+        }
+        commandBarWillExecuteFileAction(bar)
+    }
+
+    func commandBarDidRequestNewFolder(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(FileCommands.newFolder(_:)), to: nil, from: bar)
+    }
+    func commandBarDidRequestCut(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: bar)
+    }
+    func commandBarDidRequestCopy(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: bar)
+    }
+    func commandBarDidRequestPaste(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: bar)
+    }
+    func commandBarDidRequestRename(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(FileCommands.renameSelection(_:)), to: nil, from: bar)
+    }
+    func commandBarDidRequestDelete(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(FileCommands.moveToTrash(_:)), to: nil, from: bar)
+    }
     func commandBar(_ bar: CommandBarView, didSelectSortKey key: SortKey, ascending: Bool) {}
     func commandBar(_ bar: CommandBarView, didSelectGroupBy groupBy: GroupBy) {}
     func commandBar(_ bar: CommandBarView, didSelectViewMode mode: ViewMode) {}
-    func commandBarDidRequestExtractArchive(_ bar: CommandBarView) { NSApp.sendAction(#selector(FileCommands.extractArchive(_:)), to: nil, from: bar) }
+    func commandBarDidRequestExtractArchive(_ bar: CommandBarView) {
+        prepareFileAction(bar)
+        NSApp.sendAction(#selector(FileCommands.extractArchive(_:)), to: nil, from: bar)
+    }
     func commandBarDidRequestCompare(_ bar: CommandBarView) { NSApp.sendAction(#selector(PaneCommands.comparePanes(_:)), to: nil, from: bar) }
     func commandBar(_ bar: CommandBarView, didChangeFilter text: String) {}
     func commandBarDidCommitFilter(_ bar: CommandBarView) {}
@@ -122,7 +153,7 @@ final class CommandBarView: NSView {
     private var leftRun2Rect: NSRect = .zero
     private var rightRunRect: NSRect = .zero
     private var overflowedActions: [() -> NSMenuItem] = []
-    private var filterPopover: NSPopover?
+    private weak var activeFilterPopover: FilterPopoverController?
     private var settingsObserver: NSObjectProtocol?
 
     override var isFlipped: Bool { true }
@@ -138,16 +169,16 @@ final class CommandBarView: NSView {
         ]
         for sub in allSubviews { addSubview(sub) }
 
-        newFolderButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestNewFolder(self) }
-        cutButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestCut(self) }
-        copyButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestCopy(self) }
-        pasteButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestPaste(self) }
-        renameButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestRename(self) }
-        deleteButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestDelete(self) }
+        newFolderButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestNewFolder(self) }
+        cutButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestCut(self) }
+        copyButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestCopy(self) }
+        pasteButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestPaste(self) }
+        renameButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestRename(self) }
+        deleteButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestDelete(self) }
 
         sortButton.onPress = { [weak self] in self?.showSortMenu() }
         viewButton.onPress = { [weak self] in self?.showViewMenu() }
-        extractButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestExtractArchive(self) }
+        extractButton.onPress = { [weak self] in guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestExtractArchive(self) }
         overflowButton.onPress = { [weak self] in self?.showOverflowMenu() }
 
         compareButton.onPress = { [weak self] in guard let self else { return }; self.delegate?.commandBarDidRequestCompare(self) }
@@ -234,35 +265,41 @@ final class CommandBarView: NSView {
         }
     }
 
+    private func resignTextFocusIfNeeded() {
+        if let window, window.firstResponder is NSText {
+            window.makeFirstResponder(nil)
+        }
+    }
+
     private func refreshLocalization() {
-        newFolderButton.toolTip = "\(uiText("New folder")) (⇧⌘N)"
+        newFolderButton.toolTip = MacShortcutText.adapt("\(uiText("New folder")) (⇧⌘N)")
         newFolderButton.setAccessibilityLabel(uiText("New folder"))
-        cutButton.toolTip = "\(uiText("Cut")) (⌘X)"
+        cutButton.toolTip = MacShortcutText.adapt("\(uiText("Cut")) (⌘X)")
         cutButton.setAccessibilityLabel(uiText("Cut"))
-        copyButton.toolTip = "\(uiText("Copy")) (⌘C)"
+        copyButton.toolTip = MacShortcutText.adapt("\(uiText("Copy")) (⌘C)")
         copyButton.setAccessibilityLabel(uiText("Copy"))
-        pasteButton.toolTip = "\(uiText("Paste")) (⌘V)"
+        pasteButton.toolTip = MacShortcutText.adapt("\(uiText("Paste")) (⌘V)")
         pasteButton.setAccessibilityLabel(uiText("Paste"))
-        renameButton.toolTip = "\(uiText("Rename")) (F2)"
+        renameButton.toolTip = MacShortcutText.adapt("\(uiText("Rename")) (F2)")
         renameButton.setAccessibilityLabel(uiText("Rename"))
-        deleteButton.toolTip = "\(uiText("Delete")) (⌘⌫)"
+        deleteButton.toolTip = MacShortcutText.adapt("\(uiText("Delete")) (⌘⌫)")
         deleteButton.setAccessibilityLabel(uiText("Delete"))
-        sortButton.toolTip = uiText("Sort")
+        sortButton.toolTip = MacShortcutText.adapt(uiText("Sort"))
         sortButton.setAccessibilityLabel(uiText("Sort"))
-        viewButton.toolTip = uiText("View")
+        viewButton.toolTip = MacShortcutText.adapt(uiText("View"))
         viewButton.setAccessibilityLabel(uiText("View"))
         extractButton.title = uiText("Extract all")
-        extractButton.toolTip = uiText("Extract all")
+        extractButton.toolTip = MacShortcutText.adapt(uiText("Extract all"))
         extractButton.setAccessibilityLabel(uiText("Extract all"))
-        compareButton.toolTip = uiText("Compare with the other pane")
+        compareButton.toolTip = MacShortcutText.adapt(uiText("Compare with the other pane"))
         compareButton.setAccessibilityLabel(uiText("Compare with the other pane"))
-        filterTrigger.toolTip = uiText("Filter this folder (Ctrl+F)")
+        filterTrigger.toolTip = MacShortcutText.adapt(uiText("Filter this folder (Ctrl+F)"))
         filterTrigger.setAccessibilityLabel(uiText("Filter this folder"))
-        filterBox.toolTip = uiText("Filter this folder (Ctrl+F)")
+        filterBox.toolTip = MacShortcutText.adapt(uiText("Filter this folder (Ctrl+F)"))
         filterBox.updatePlaceholder(narrow: filterBox.bounds.width < 125, isRemote: false)
-        undoClose.toolTip = uiText("Undo tab close in this pane")
+        undoClose.toolTip = MacShortcutText.adapt(uiText("Undo tab close in this pane"))
         undoClose.setAccessibilityLabel(uiText("Undo tab close in this pane"))
-        redoClose.toolTip = uiText("Redo tab close in this pane")
+        redoClose.toolTip = MacShortcutText.adapt(uiText("Redo tab close in this pane"))
         redoClose.setAccessibilityLabel(uiText("Redo tab close in this pane"))
         needsLayout = true
     }
@@ -292,37 +329,37 @@ final class CommandBarView: NSView {
             (newFolderButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("New folder"), enabled: self.newFolderButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestNewFolder(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestNewFolder(self)
                 }
             }),
             (cutButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("Cut"), enabled: self.cutButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestCut(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestCut(self)
                 }
             }),
             (copyButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("Copy"), enabled: self.copyButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestCopy(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestCopy(self)
                 }
             }),
             (pasteButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("Paste"), enabled: self.pasteButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestPaste(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestPaste(self)
                 }
             }),
             (renameButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("Rename"), enabled: self.renameButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestRename(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestRename(self)
                 }
             }),
             (deleteButton, { [weak self] in
                 guard let self else { return NSMenuItem() }
                 return self.makeOverflowItem(uiText("Delete"), enabled: self.deleteButton.isEnabled) { [weak self] in
-                    guard let self else { return }; self.delegate?.commandBarDidRequestDelete(self)
+                    guard let self else { return }; self.resignTextFocusIfNeeded(); self.delegate?.commandBarDidRequestDelete(self)
                 }
             })
         ]
@@ -605,30 +642,27 @@ final class CommandBarView: NSView {
     // MARK: - Narrow Filter Popover
 
     private func presentFilterPopover() {
-        filterPopover?.performClose(nil)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = !Motion.reduceMotion
-        let controller = ChromeFilterPopoverController(
+        activeFilterPopover?.close()
+        let anchor = filterTrigger.isHidden ? self : filterTrigger
+        activeFilterPopover = FilterPopoverController.show(
+            of: anchor,
             initialText: state.filterText,
             placeholder: uiText("Filter this folder"),
-            onApply: { [weak self] text in
+            onTextChange: { [weak self] text in
                 guard let self else { return }
                 self.state.filterText = text
                 self.filterBox.setTextSilently(text)
                 self.delegate?.commandBar(self, didChangeFilter: text)
-                self.delegate?.commandBarDidCommitFilter(self)
-                popover.performClose(nil)
             },
-            onCancel: {
-                popover.performClose(nil)
+            onCommit: { [weak self] in
+                guard let self else { return }
+                self.delegate?.commandBarDidCommitFilter(self)
+            },
+            onCancel: { [weak self] in
+                guard let self else { return }
+                self.delegate?.commandBarDidCommitFilter(self)
             }
         )
-        popover.contentViewController = controller
-        filterPopover = popover
-        let anchor = filterTrigger.isHidden ? self : filterTrigger
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        controller.focusField()
     }
 
     // MARK: - Drawing

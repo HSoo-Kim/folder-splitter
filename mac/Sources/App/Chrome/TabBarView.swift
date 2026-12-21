@@ -59,12 +59,14 @@ protocol TabBarViewDelegate: AnyObject {
     func tabBar(_ bar: TabBarView, didMove ids: [UUID], to index: Int, joinGroup groupID: UUID?)
     func tabBar(_ bar: TabBarView, acceptTab payload: TabDragPayload, at index: Int, joinGroup groupID: UUID?) -> Bool
     func tabBar(_ bar: TabBarView, didReorderGroup groupID: UUID, to index: Int)
+    func tabBar(_ bar: TabBarView, didTearOff ids: [UUID], at screenPoint: NSPoint)
     func tabBar(_ bar: TabBarView, didTearOffGroup groupID: UUID, at screenPoint: NSPoint)
     func tabBar(_ bar: TabBarView, acceptGroup payload: TabGroupDragPayload, at index: Int) -> Bool
     func tabBar(_ bar: TabBarView, validateNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool
     func tabBar(_ bar: TabBarView, acceptNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool
     func tabBarDidRequestUndoCloseTab(_ bar: TabBarView)
     func tabBarDidRequestRedoCloseTab(_ bar: TabBarView)
+    func tabBarDidRequestFocusList(_ bar: TabBarView)
 }
 
 extension TabBarViewDelegate {
@@ -84,18 +86,33 @@ extension TabBarViewDelegate {
     func tabBar(_ bar: TabBarView, didRequestCloseGroup groupID: UUID, deleteSaved: Bool) {}
     func tabBar(_ bar: TabBarView, didRequestUngroup groupID: UUID) {}
     func tabBar(_ bar: TabBarView, didMove ids: [UUID], to index: Int, joinGroup groupID: UUID?) {
-        if let first = ids.first { tabBar(bar, didMove: first, to: index) }
+        if let first = ids.first {
+            let destination = bar.items.firstIndex(where: { $0.id == first }).map { index > $0 ? index - 1 : index } ?? index
+            tabBar(bar, didMove: first, to: destination)
+        }
     }
     func tabBar(_ bar: TabBarView, acceptTab payload: TabDragPayload, at index: Int, joinGroup groupID: UUID?) -> Bool {
         tabBar(bar, acceptTab: payload, at: index)
     }
     func tabBar(_ bar: TabBarView, didReorderGroup groupID: UUID, to index: Int) {}
+    func tabBar(_ bar: TabBarView, didTearOff ids: [UUID], at screenPoint: NSPoint) {
+        if let first = ids.first { tabBar(bar, didTearOff: first, at: screenPoint) }
+    }
     func tabBar(_ bar: TabBarView, didTearOffGroup groupID: UUID, at screenPoint: NSPoint) {}
     func tabBar(_ bar: TabBarView, acceptGroup payload: TabGroupDragPayload, at index: Int) -> Bool { false }
     func tabBar(_ bar: TabBarView, validateNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool { false }
     func tabBar(_ bar: TabBarView, acceptNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool { false }
     func tabBarDidRequestUndoCloseTab(_ bar: TabBarView) { tabBarDidRequestReopenClosedTab(bar) }
     func tabBarDidRequestRedoCloseTab(_ bar: TabBarView) {}
+    func tabBarDidRequestFocusList(_ bar: TabBarView) {
+        if let selected = bar.selected {
+            tabBar(bar, didSelect: selected)
+        } else if let next = bar.nextValidKeyView {
+            bar.window?.makeFirstResponder(next)
+        } else {
+            bar.window?.makeFirstResponder(bar.superview)
+        }
+    }
 }
 
 /// Tab strip matching Windows Folder Splitter v0.10.1 (`ExplorerPane.cs`, `ExplorerPane.GroupLayout.cs`,
@@ -159,7 +176,7 @@ final class TabBarView: NSView, NSDraggingSource {
     private let accent = NSView()
     private let feedbackOverlay = GroupDropFeedbackOverlay()
 
-    private enum StripEntry: Equatable {
+    private enum StripEntry: Hashable {
         case chip(UUID)
         case tab(UUID)
     }
@@ -167,12 +184,15 @@ final class TabBarView: NSView, NSDraggingSource {
     private var visibleEntries: [StripEntry] = []
     private var visibleTabIDs: [UUID] = []
     private var firstVisibleUnpinnedIndex = 0
+    private var keyboardFocusedEntry: StripEntry?
+    private var isKeyboardFocused = false
 
     // Drag & reorder state
     private var draggedTabIDs: [UUID] = []
     private var draggedPrimaryID: UUID?
     private var draggedGroupID: UUID?
     private var grabOffset: CGFloat = 0
+    private var preDragEntryFrames: [StripEntry: NSRect] = [:]
 
     // Drop feedback + 300ms group drop dwell state
     private var dropInsertionIndex: Int?
@@ -434,8 +454,6 @@ final class TabBarView: NSView, NSDraggingSource {
             },
             onCloseGroup: { [weak self] editedName in
                 guard let self else { return }
-                let count = self.items.filter { !$0.isPinned && $0.groupID == groupID }.count
-                guard GroupCloseDialog.confirm(groupName: info.name, tabCount: max(count, info.tabCount), deleteSaved: false, in: self.window) else { return }
                 if editedName != info.name {
                     self.delegate?.tabBar(self, didRenameGroup: groupID, to: editedName)
                 }
@@ -447,8 +465,6 @@ final class TabBarView: NSView, NSDraggingSource {
             },
             onDeleteGroup: { [weak self] editedName in
                 guard let self else { return }
-                let count = self.items.filter { !$0.isPinned && $0.groupID == groupID }.count
-                guard GroupCloseDialog.confirm(groupName: info.name, tabCount: max(count, info.tabCount), deleteSaved: true, in: self.window) else { return }
                 if editedName != info.name {
                     self.delegate?.tabBar(self, didRenameGroup: groupID, to: editedName)
                 }
@@ -703,6 +719,10 @@ final class TabBarView: NSView, NSDraggingSource {
         }
         visibleEntries = shownEntries
         visibleTabIDs = shownTabIDs
+        if isKeyboardFocused {
+            ensureValidKeyboardFocus()
+        }
+        syncKeyboardFocusAppearance()
 
         for (idx, id) in visibleTabIDs.enumerated() {
             let nextIsSelected = idx + 1 < visibleTabIDs.count && visibleTabIDs[idx + 1] == selected
@@ -744,15 +764,15 @@ final class TabBarView: NSView, NSDraggingSource {
     }
 
     private func refreshLocalization() {
-        add.toolTip = uiText("New tab (Ctrl+T)")
+        add.toolTip = MacShortcutText.adapt(uiText("New tab (Ctrl+T)"))
         add.setAccessibilityLabel(uiText("New tab"))
-        overflow.toolTip = uiText("All tabs")
+        overflow.toolTip = MacShortcutText.adapt(uiText("All tabs"))
         overflow.setAccessibilityLabel(uiText("All tabs"))
-        undoClose.toolTip = uiText("Undo tab close in this pane")
+        undoClose.toolTip = MacShortcutText.adapt(uiText("Undo tab close in this pane"))
         undoClose.setAccessibilityLabel(uiText("Undo tab close in this pane"))
-        redoClose.toolTip = uiText("Redo tab close in this pane")
+        redoClose.toolTip = MacShortcutText.adapt(uiText("Redo tab close in this pane"))
         redoClose.setAccessibilityLabel(uiText("Redo tab close in this pane"))
-        closePane.toolTip = uiText("Close pane (Ctrl+W when empty)")
+        closePane.toolTip = MacShortcutText.adapt(uiText("Close pane (Ctrl+W when empty)"))
         closePane.setAccessibilityLabel(tr("Close Pane", "영역 닫기", "关闭窗格", "ペインを閉じる"))
         setAccessibilityLabel(tr("Tabs", "탭", "标签页", "タブ"))
     }
@@ -876,6 +896,7 @@ final class TabBarView: NSView, NSDraggingSource {
             selectedIDs = [id]
             selectionAnchor = id
             selected = id
+            keyboardFocusedEntry = .tab(id)
             syncMultiSelectionAppearance()
             delegate?.tabBar(self, didChangeSelection: [id], active: id)
             delegate?.tabBar(self, didSelect: id)
@@ -907,16 +928,162 @@ final class TabBarView: NSView, NSDraggingSource {
         delegate?.tabBar(self, menuFor: id)
     }
 
+    // MARK: - Keyboard Tab-Strip Navigation (⌃⇧F6, ←/→, Enter/Space, Shift+F10 / Context / ⌃Enter, Esc)
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            isKeyboardFocused = true
+            ensureValidKeyboardFocus()
+            syncKeyboardFocusAppearance()
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            isKeyboardFocused = false
+            syncKeyboardFocusAppearance()
+        }
+        return resigned
+    }
+
+    private func ensureValidKeyboardFocus() {
+        if let current = keyboardFocusedEntry, visibleEntries.contains(current) { return }
+        if let selected {
+            if visibleEntries.contains(.tab(selected)) {
+                keyboardFocusedEntry = .tab(selected)
+                return
+            }
+            if let gid = items.first(where: { $0.id == selected })?.groupID,
+               visibleEntries.contains(.chip(gid)) {
+                keyboardFocusedEntry = .chip(gid)
+                return
+            }
+        }
+        keyboardFocusedEntry = visibleEntries.first
+    }
+
+    private func syncKeyboardFocusAppearance() {
+        let activeEntry = isKeyboardFocused ? keyboardFocusedEntry : nil
+        for (id, cell) in cells {
+            cell.isKeyboardFocused = (activeEntry == .tab(id))
+        }
+        for (gid, chip) in chips {
+            chip.isKeyboardFocused = (activeEntry == .chip(gid))
+        }
+    }
+
+    private func moveKeyboardFocus(by delta: Int) {
+        guard !visibleEntries.isEmpty else { return }
+        ensureValidKeyboardFocus()
+        let count = visibleEntries.count
+        let currentIdx = keyboardFocusedEntry.flatMap { visibleEntries.firstIndex(of: $0) } ?? 0
+        let nextIdx = ((currentIdx + delta) % count + count) % count
+        keyboardFocusedEntry = visibleEntries[nextIdx]
+        isKeyboardFocused = true
+        syncKeyboardFocusAppearance()
+        announceKeyboardFocus()
+    }
+
+    private func announceKeyboardFocus() {
+        guard let focused = keyboardFocusedEntry else { return }
+        let target: NSView?
+        switch focused {
+        case .tab(let id): target = cells[id]
+        case .chip(let gid): target = chips[gid]
+        }
+        if let target {
+            NSAccessibility.post(element: target, notification: .focusedUIElementChanged)
+        }
+    }
+
+    private func activateFocusedEntry() {
+        ensureValidKeyboardFocus()
+        guard let focused = keyboardFocusedEntry else { return }
+        switch focused {
+        case .tab(let id):
+            select(id)
+        case .chip(let gid):
+            delegate?.tabBar(self, didToggleGroupCollapse: gid)
+        }
+    }
+
+    private func showMenuForFocusedEntry() {
+        ensureValidKeyboardFocus()
+        guard let focused = keyboardFocusedEntry else { return }
+        switch focused {
+        case .chip(let gid):
+            presentGroupEditor(for: gid, anchoredTo: chips[gid])
+        case .tab(let id):
+            guard let cell = cells[id], let menu = delegate?.tabBar(self, menuFor: id) else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: 4, y: cell.bounds.maxY + 2), in: cell)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Esc clears multi-selection
-            clearMultiSelection()
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first.map { Int($0.value) }
+
+        if event.keyCode == 53 { // Esc: clear multi-selection or return focus to file list
+            if selectedIDs.count > 1 {
+                clearMultiSelection()
+            } else {
+                delegate?.tabBarDidRequestFocusList(self)
+            }
             return
+        }
+
+        // Shift+F10, Context Menu / Apps key, or ⌃Enter opens tab context menu / GroupEditorMenu
+        let isContextMenuKey = ((event.keyCode == 109 || scalar == NSF10FunctionKey) && mods == .shift)
+            || event.keyCode == 110 || scalar == NSMenuFunctionKey
+            || ((event.keyCode == 36 || event.keyCode == 76) && mods == .control)
+        if isContextMenuKey {
+            showMenuForFocusedEntry()
+            return
+        }
+
+        if mods.isEmpty {
+            switch event.keyCode {
+            case 123: // ←
+                moveKeyboardFocus(by: -1)
+                return
+            case 124: // →
+                moveKeyboardFocus(by: 1)
+                return
+            case 115: // Home
+                if let first = visibleEntries.first {
+                    keyboardFocusedEntry = first
+                    isKeyboardFocused = true
+                    syncKeyboardFocusAppearance()
+                    announceKeyboardFocus()
+                }
+                return
+            case 119: // End
+                if let last = visibleEntries.last {
+                    keyboardFocusedEntry = last
+                    isKeyboardFocused = true
+                    syncKeyboardFocusAppearance()
+                    announceKeyboardFocus()
+                }
+                return
+            case 36, 76, 49: // Return, Keypad Enter, Space
+                activateFocusedEntry()
+                return
+            default:
+                break
+            }
         }
         super.keyDown(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
-        clearMultiSelection()
+        if selectedIDs.count > 1 {
+            clearMultiSelection()
+        } else {
+            delegate?.tabBarDidRequestFocusList(self)
+        }
     }
 
     // MARK: - Mouse Wheel Tab Switching (Vertical & Horizontal, Non-Wrapping)
@@ -964,6 +1131,31 @@ final class TabBarView: NSView, NSDraggingSource {
 
     // MARK: - Dragging Tabs & Group Chips
 
+    private func capturePreDragEntryFrames() {
+        var frames: [StripEntry: NSRect] = [:]
+        for entry in visibleEntries {
+            switch entry {
+            case .chip(let gid):
+                if let chip = chips[gid], !chip.isHidden { frames[entry] = chip.frame }
+            case .tab(let id):
+                if let cell = cells[id], !cell.isHidden { frames[entry] = cell.frame }
+            }
+        }
+        preDragEntryFrames = frames
+    }
+
+    private func referenceFrame(for entry: StripEntry) -> NSRect? {
+        if let snapshot = preDragEntryFrames[entry] { return snapshot }
+        switch entry {
+        case .chip(let gid):
+            guard let chip = chips[gid], !chip.isHidden else { return nil }
+            return chip.frame
+        case .tab(let id):
+            guard let cell = cells[id], !cell.isHidden else { return nil }
+            return cell.frame
+        }
+    }
+
     fileprivate func track(_ cell: ChromeTabCell, event: NSEvent) {
         let id = cell.item.id
         let modifiers = event.modifierFlags
@@ -986,6 +1178,7 @@ final class TabBarView: NSView, NSDraggingSource {
                 clearDropFeedback()
                 draggedPrimaryID = nil
                 draggedTabIDs = []
+                preDragEntryFrames = [:]
                 if didDrag, let finalInsertion, wasAllowed {
                     let draggedItem = items.first(where: { $0.id == id })
                     let oldGroup = draggedItem?.groupID
@@ -996,9 +1189,7 @@ final class TabBarView: NSView, NSDraggingSource {
                     } else if let oldIdx = items.firstIndex(where: { $0.id == id }) {
                         let destination = finalInsertion > oldIdx ? finalInsertion - 1 : finalInsertion
                         if destination != oldIdx {
-                            let moved = items.remove(at: oldIdx)
-                            items.insert(moved, at: min(max(destination, 0), items.count))
-                            delegate?.tabBar(self, didMove: id, to: destination)
+                            delegate?.tabBar(self, didMove: movingIDs, to: finalInsertion, joinGroup: finalJoinGroup)
                         }
                     }
                 } else if !didDrag && hadMultiSelection && !modifiers.contains(.command) && !modifiers.contains(.shift) {
@@ -1009,10 +1200,15 @@ final class TabBarView: NSView, NSDraggingSource {
             }
 
             let point = convert(next.locationInWindow, from: nil)
-            if !didDrag && hypot(point.x - start.x, point.y - start.y) < 5 { continue }
-            didDrag = true
-            draggedPrimaryID = id
-            draggedTabIDs = movingIDs
+            if !didDrag {
+                if hypot(point.x - start.x, point.y - start.y) < 5 { continue }
+                didDrag = true
+                capturePreDragEntryFrames()
+                draggedPrimaryID = id
+                draggedTabIDs = movingIDs
+                // Keep dragged cell visually above sibling tabs while gliding across the strip.
+                addSubview(cell, positioned: .below, relativeTo: accent)
+            }
 
             // Pulling vertically out of the tab bar starts an AppKit drag session for cross-pane / tear-off docking.
             if point.y < -12 || point.y > bounds.height + 12 {
@@ -1046,8 +1242,12 @@ final class TabBarView: NSView, NSDraggingSource {
         let writer = NSPasteboardItem()
         writer.setData(data, forType: .folderSplitterTab)
         let dragging = NSDraggingItem(pasteboardWriter: writer)
+        let dragFrame = primaryCell.frame
         let image = snapshotImage(of: primaryCell)
-        dragging.setDraggingFrame(primaryCell.frame, contents: image)
+        dragging.setDraggingFrame(dragFrame, contents: image)
+        if let originalFrame = preDragEntryFrames[.tab(primaryCell.item.id)] {
+            primaryCell.frame = originalFrame
+        }
         draggedPrimaryID = primaryCell.item.id
         draggedTabIDs = movingIDs
         beginDraggingSession(with: [dragging], event: event, source: self)
@@ -1081,10 +1281,12 @@ final class TabBarView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         let tabID = draggedPrimaryID
+        let movingIDs = draggedTabIDs
         let groupID = draggedGroupID
         draggedPrimaryID = nil
         draggedTabIDs = []
         draggedGroupID = nil
+        preDragEntryFrames = [:]
         clearDropFeedback()
         positionTabs(animated: true)
 
@@ -1092,8 +1294,10 @@ final class TabBarView: NSView, NSDraggingSource {
               !NSApp.windows.contains(where: { $0.isVisible && $0.frame.contains(screenPoint) }) else { return }
         if let groupID {
             delegate?.tabBar(self, didTearOffGroup: groupID, at: screenPoint)
+        } else if !movingIDs.isEmpty {
+            delegate?.tabBar(self, didTearOff: movingIDs, at: screenPoint)
         } else if let tabID {
-            delegate?.tabBar(self, didTearOff: tabID, at: screenPoint)
+            delegate?.tabBar(self, didTearOff: [tabID], at: screenPoint)
         }
     }
 
@@ -1243,34 +1447,44 @@ final class TabBarView: NSView, NSDraggingSource {
         entryLoop: for entry in visibleEntries {
             switch entry {
             case .chip(let gid):
-                guard let chip = chips[gid], !chip.isHidden, let group = groupMap[gid] else { continue }
+                guard let chipFrame = referenceFrame(for: entry), let group = groupMap[gid] else { continue }
                 let firstIdx = items.firstIndex(where: { !$0.isPinned && $0.groupID == gid }) ?? items.count
                 let lastIdx = items.lastIndex(where: { !$0.isPinned && $0.groupID == gid }) ?? firstIdx
-                if group.isCollapsed && point.x >= chip.frame.midX && chip.frame.contains(point) {
-                    insertion = lastIdx + 1
-                    dwellCandidate = gid
-                    collapsedCandidate = true
-                    break entryLoop
-                }
-                if point.x < chip.frame.midX {
+                if group.isCollapsed {
+                    if point.x < chipFrame.midX {
+                        joinGroup = nil
+                        insertion = firstIdx
+                        break entryLoop
+                    }
+                    if point.x <= chipFrame.maxX {
+                        insertion = lastIdx + 1
+                        dwellCandidate = gid
+                        collapsedCandidate = true
+                        break entryLoop
+                    }
                     joinGroup = nil
+                    insertion = lastIdx + 1
+                } else {
+                    if point.x < chipFrame.midX {
+                        joinGroup = nil
+                        insertion = firstIdx
+                        break entryLoop
+                    }
                     insertion = firstIdx
-                    break entryLoop
+                    joinGroup = gid
+                    if point.x <= chipFrame.maxX { break entryLoop }
                 }
-                insertion = group.isCollapsed ? (lastIdx + 1) : firstIdx
-                joinGroup = group.isCollapsed ? nil : gid
-                if point.x <= chip.frame.maxX { break entryLoop }
 
             case .tab(let id):
-                guard let cell = cells[id], !cell.isHidden,
+                guard let cellFrame = referenceFrame(for: entry),
                       let index = items.firstIndex(where: { $0.id == id }) else { continue }
-                if point.x < cell.frame.midX {
+                if point.x < cellFrame.midX {
                     insertion = index
                     break entryLoop
                 }
                 joinGroup = nil
                 insertion = index + 1
-                if point.x <= cell.frame.maxX { break entryLoop }
+                if point.x <= cellFrame.maxX { break entryLoop }
             }
         }
 
@@ -1280,19 +1494,14 @@ final class TabBarView: NSView, NSDraggingSource {
            let endGID = items[insertion - 1].groupID,
            let endGroup = groupMap[endGID], !endGroup.isCollapsed,
            (insertion == items.count || items[insertion].groupID != endGID),
-           let lastCell = cells[items[insertion - 1].id], !lastCell.isHidden {
+           let lastCellFrame = referenceFrame(for: .tab(items[insertion - 1].id)) {
             var gapEnd = add.frame.minX
             for entry in visibleEntries {
-                let frame: NSRect?
-                switch entry {
-                case .chip(let gid): frame = chips[gid]?.frame
-                case .tab(let id): frame = cells[id]?.frame
-                }
-                if let f = frame, f.minX >= lastCell.frame.maxX && f != lastCell.frame {
+                if let f = referenceFrame(for: entry), f.minX >= lastCellFrame.maxX && f != lastCellFrame {
                     gapEnd = min(gapEnd, f.minX)
                 }
             }
-            if point.x >= lastCell.frame.midX && point.x < gapEnd {
+            if point.x >= lastCellFrame.midX && point.x < gapEnd {
                 dwellCandidate = endGID
             }
         }
@@ -1349,6 +1558,7 @@ final class TabBarView: NSView, NSDraggingSource {
     private func canFitIntoGroup(_ groupID: UUID, incomingCount: Int, movingIDs: [UUID]) -> Bool {
         let movingSet = Set(movingIDs)
         let remainingMembers = items.filter { !$0.isPinned && $0.groupID == groupID && !movingSet.contains($0.id) }.count
+        if !movingSet.isEmpty && remainingMembers == 0 { return false }
         return remainingMembers + incomingCount <= SavedGroup.maxTabs
     }
 
@@ -1366,20 +1576,20 @@ final class TabBarView: NSView, NSDraggingSource {
         for entry in visibleEntries {
             switch entry {
             case .chip(let gid):
-                guard let chip = chips[gid], !chip.isHidden else { continue }
+                guard let chipFrame = referenceFrame(for: entry) else { continue }
                 let first = items.firstIndex(where: { !$0.isPinned && $0.groupID == gid }) ?? items.count
                 if insertion <= first {
-                    return (insertion == first && joinGroup == gid) ? chip.frame.maxX : chip.frame.minX
+                    return (insertion == first && joinGroup == gid) ? chipFrame.maxX : chipFrame.minX
                 }
                 let last = items.lastIndex(where: { !$0.isPinned && $0.groupID == gid }) ?? first
                 if groupMap[gid]?.isCollapsed == true && insertion == last + 1 {
-                    fallback = chip.frame.maxX
+                    fallback = chipFrame.maxX
                 }
             case .tab(let id):
-                guard let cell = cells[id], !cell.isHidden,
+                guard let cellFrame = referenceFrame(for: entry),
                       let index = items.firstIndex(where: { $0.id == id }) else { continue }
-                if insertion <= index { return cell.frame.minX }
-                fallback = cell.frame.maxX
+                if insertion <= index { return cellFrame.minX }
+                fallback = cellFrame.maxX
             }
         }
         return min(fallback, add.frame.minX)
@@ -1460,7 +1670,7 @@ final class TabBarView: NSView, NSDraggingSource {
         if let gid = dropJoinGroupID, groupMap[gid]?.isCollapsed != true {
             var ghostWidth: CGFloat = 110
             for item in items where !item.isPinned && item.groupID == gid {
-                if let cell = cells[item.id], !cell.isHidden { ghostWidth = cell.frame.width }
+                if let frame = referenceFrame(for: .tab(item.id)) { ghostWidth = frame.width }
             }
             let clampedX = min(max(markerX + 3, 6), max(6, add.frame.minX - ghostWidth))
             ghostRect = NSRect(x: clampedX, y: 4, width: max(36, min(ghostWidth, add.frame.minX - clampedX)), height: max(18, bounds.height - 8))
@@ -1602,6 +1812,7 @@ private final class ChromeTabCell: NSView {
     var groupLabel: String? { didSet { if groupLabel != oldValue { refreshAccessibility() } } }
     var dropJoinArmed = false { didSet { if dropJoinArmed != oldValue { needsDisplay = true } } }
     var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
+    var isKeyboardFocused = false { didSet { if isKeyboardFocused != oldValue { needsDisplay = true } } }
     var showsTrailingDivider = true { didSet { if showsTrailingDivider != oldValue { needsDisplay = true } } }
 
     private let title = NSTextField(labelWithString: "")
@@ -1623,14 +1834,14 @@ private final class ChromeTabCell: NSView {
         closeButton.target = self
         closeButton.action = #selector(closeTab)
         closeButton.setAccessibilityLabel(uiText("Close tab"))
-        closeButton.toolTip = uiText("Close current tab (Ctrl+W)")
+        closeButton.toolTip = MacShortcutText.adapt(uiText("Close current tab (Ctrl+W)"))
         addSubview(closeButton)
 
         pinButton.onPress = { [weak self] in
             guard let self else { return }
             self.bar?.unpin(self.item.id)
         }
-        pinButton.toolTip = uiText("Unpin tab")
+        pinButton.toolTip = MacShortcutText.adapt(uiText("Unpin tab"))
         pinButton.setAccessibilityLabel(uiText("Unpin tab"))
         addSubview(pinButton)
 
@@ -1658,11 +1869,11 @@ private final class ChromeTabCell: NSView {
         if item.isPinned {
             toolTip = baseTip
         } else {
-            let hint = uiText(selected ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W")
+            let hint = MacShortcutText.adapt(uiText(selected ? "Close current tab (Ctrl+W)" : "Select this tab, then close with Ctrl+W"))
             toolTip = "\(baseTip)\n\(hint)"
         }
-        pinButton.toolTip = uiText("Unpin tab")
-        closeButton.toolTip = uiText("Close current tab (Ctrl+W)")
+        pinButton.toolTip = MacShortcutText.adapt(uiText("Unpin tab"))
+        closeButton.toolTip = MacShortcutText.adapt(uiText("Close current tab (Ctrl+W)"))
         refreshAccessibility()
         needsLayout = true
         needsDisplay = true
@@ -1734,6 +1945,17 @@ private final class ChromeTabCell: NSView {
         // Accent outline when files are hovering the middle drop zone of this tab.
         if isDropTarget {
             ChromeStyle.drawDropOutline(in: bounds, radius: Metrics.smallRadius)
+        }
+
+        // Crisp focus ring when this tab has keyboard tab-strip focus (⌃⇧F6).
+        if isKeyboardFocused {
+            let ringRect = bounds.insetBy(dx: 1.5, dy: 2)
+            if ringRect.width > 2, ringRect.height > 2 {
+                let ring = NSBezierPath(roundedRect: ringRect, xRadius: Metrics.smallRadius, yRadius: Metrics.smallRadius)
+                Palette.accent.setStroke()
+                ring.lineWidth = Motion.increaseContrast ? 2.5 : 2.0
+                ring.stroke()
+            }
         }
     }
 

@@ -151,6 +151,7 @@ final class MainToolbarView: NSView {
     private var pointerInsideToolbar = false
     private var pointerInsideTopEdge = false
     private var menuIsOpen = false
+    private var overlayVisible = true
     private var revealTimer: Timer?
     private var hideTimer: Timer?
     private var tracking: NSTrackingArea?
@@ -265,9 +266,9 @@ final class MainToolbarView: NSView {
     private func updatePinVisual() {
         pinButton.isChecked = state.isPinned
         pinButton.symbol = state.isPinned ? "pin.fill" : "pin"
-        let tip = uiText(state.isPinned
+        let tip = MacShortcutText.adapt(uiText(state.isPinned
             ? "Unpin global toolbar (Ctrl+Shift+F11)"
-            : "Pin global toolbar (Ctrl+Shift+F11)")
+            : "Pin global toolbar (Ctrl+Shift+F11)"))
         pinButton.toolTip = tip
         pinButton.setAccessibilityLabel(uiText(state.isPinned ? "Unpin global toolbar" : "Pin global toolbar"))
     }
@@ -277,67 +278,67 @@ final class MainToolbarView: NSView {
         updatePinVisual()
 
         sidebarButton.title = uiText("Sidebar")
-        sidebarButton.toolTip = uiText("Show / hide quick access sidebar")
+        sidebarButton.toolTip = MacShortcutText.adapt(uiText("Show / hide quick access sidebar"))
         sidebarButton.setAccessibilityLabel(sidebarButton.title)
 
         folderTreeButton.title = uiText("Folder tree")
-        folderTreeButton.toolTip = uiText("Show / hide folder tree (Ctrl+Shift+E)")
+        folderTreeButton.toolTip = MacShortcutText.adapt(uiText("Show / hide folder tree (Ctrl+Shift+E)"))
         folderTreeButton.setAccessibilityLabel(folderTreeButton.title)
 
         previewButton.title = uiText("Preview")
-        previewButton.toolTip = uiText("Show / hide preview pane (Alt+P)")
+        previewButton.toolTip = MacShortcutText.adapt(uiText("Show / hide preview pane (Alt+P)"))
         previewButton.setAccessibilityLabel(previewButton.title)
 
         layout1Button.title = uiText("1 pane")
-        layout1Button.toolTip = uiText("Split into {0} panes (Ctrl+{0})", "1")
+        layout1Button.toolTip = MacShortcutText.adapt(uiText("Split into {0} panes (Ctrl+{0})", "1"))
         layout1Button.setAccessibilityLabel(layout1Button.title)
 
         layout2Button.title = uiText("{0} panes", "2")
-        layout2Button.toolTip = uiText("Split into {0} panes (Ctrl+{0})", "2")
+        layout2Button.toolTip = MacShortcutText.adapt(uiText("Split into {0} panes (Ctrl+{0})", "2"))
         layout2Button.setAccessibilityLabel(layout2Button.title)
 
         layout3Button.title = uiText("{0} panes", "3")
-        layout3Button.toolTip = uiText("Split into {0} panes (Ctrl+{0})", "3")
+        layout3Button.toolTip = MacShortcutText.adapt(uiText("Split into {0} panes (Ctrl+{0})", "3"))
         layout3Button.setAccessibilityLabel(layout3Button.title)
 
-        layout3VariantButton.toolTip = uiText("Choose three-pane arrangement: left/right or top/bottom 2:1")
+        layout3VariantButton.toolTip = MacShortcutText.adapt(uiText("Choose three-pane arrangement: left/right or top/bottom 2:1"))
         layout3VariantButton.setAccessibilityLabel(tr("Three pane arrangements", "영역 3개 배치", "三窗格布局", "3 ペイン配置"))
 
         layout4Button.title = uiText("{0} panes", "4")
-        layout4Button.toolTip = uiText("Split into {0} panes (Ctrl+{0})", "4")
+        layout4Button.toolTip = MacShortcutText.adapt(uiText("Split into {0} panes (Ctrl+{0})", "4"))
         layout4Button.setAccessibilityLabel(layout4Button.title)
 
         equalizeButton.title = uiText("Equal size")
-        equalizeButton.toolTip = uiText("Equalize pane sizes")
+        equalizeButton.toolTip = MacShortcutText.adapt(uiText("Equalize pane sizes"))
         equalizeButton.setAccessibilityLabel(equalizeButton.title)
 
         workspacesButton.title = uiText("Workspaces")
-        workspacesButton.toolTip = uiText("Save or open a named set of panes and tabs")
+        workspacesButton.toolTip = MacShortcutText.adapt(uiText("Save or open a named set of panes and tabs"))
         workspacesButton.setAccessibilityLabel(workspacesButton.title)
 
-        undoClose.toolTip = uiText("Undo tab or pane close in any pane (Ctrl+Shift+T)")
+        undoClose.toolTip = MacShortcutText.adapt(uiText("Undo tab or pane close in any pane (Ctrl+Shift+T)"))
         undoClose.setAccessibilityLabel(tr("Undo close", "닫기 실행 취소", "撤销关闭", "閉じた操作を元に戻す"))
 
-        redoClose.toolTip = uiText("Redo tab or pane close in any pane")
+        redoClose.toolTip = MacShortcutText.adapt(uiText("Redo tab or pane close in any pane"))
         redoClose.setAccessibilityLabel(tr("Redo close", "닫기 다시 실행", "重做关闭", "閉じた操作をやり直す"))
 
-        settingsButton.toolTip = uiText("Settings")
+        settingsButton.toolTip = MacShortcutText.adapt(uiText("Settings"))
         settingsButton.setAccessibilityLabel(uiText("Settings"))
 
         themeButton.title = ThemeCatalog.displayName(for: settings.themeID)
-        themeButton.toolTip = uiText("Choose a color theme")
+        themeButton.toolTip = MacShortcutText.adapt(uiText("Choose a color theme"))
         themeButton.setAccessibilityLabel(themeButton.title)
 
         let activeLang = Loc.resolvedLanguage
         languageButton.title = activeLang.nativeName
-        languageButton.toolTip = uiText("Choose UI language")
+        languageButton.toolTip = MacShortcutText.adapt(uiText("Choose UI language"))
         languageButton.setAccessibilityLabel(uiText("Language"))
 
         closeTabButton.title = uiText("Close tab")
-        closeTabButton.toolTip = uiText("Close current tab (Ctrl+W)")
+        closeTabButton.toolTip = MacShortcutText.adapt(uiText("Close current tab (Ctrl+W)"))
         closeTabButton.setAccessibilityLabel(closeTabButton.title)
 
-        helpButton.toolTip = uiText("Show shortcuts and help (F1)")
+        helpButton.toolTip = MacShortcutText.adapt(uiText("Show shortcuts and help (F1)"))
         helpButton.setAccessibilityLabel(uiText("Shortcuts"))
 
         for sub in subviews { sub.needsDisplay = true }
@@ -352,7 +353,7 @@ final class MainToolbarView: NSView {
         if inside {
             hideTimer?.invalidate()
             hideTimer = nil
-            if isHidden {
+            if isHidden || !overlayVisible {
                 revealTimer?.invalidate()
                 let timer = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {
@@ -406,9 +407,22 @@ final class MainToolbarView: NSView {
     }
 
     private func setOverlayVisible(_ visible: Bool) {
-        if isHidden == !visible { return }
-        isHidden = !visible
-        delegate?.mainToolbar(self, didChangeOverlayVisibility: visible)
+        if visible {
+            if overlayVisible && !isHidden && alphaValue >= 1 { return }
+            overlayVisible = true
+            isHidden = false
+            delegate?.mainToolbar(self, didChangeOverlayVisibility: true)
+        } else {
+            if !overlayVisible && isHidden { return }
+            overlayVisible = false
+            // Leave `isHidden` as false so the host window controller can animate `alphaValue = 0`
+            // and hide the bar in its completion handler.
+            if let delegate {
+                delegate.mainToolbar(self, didChangeOverlayVisibility: false)
+            } else {
+                isHidden = true
+            }
+        }
     }
 
     override func updateTrackingAreas() {
@@ -423,6 +437,9 @@ final class MainToolbarView: NSView {
         pointerInsideToolbar = true
         hideTimer?.invalidate()
         hideTimer = nil
+        if !state.isPinned && !overlayVisible {
+            setOverlayVisible(true)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {

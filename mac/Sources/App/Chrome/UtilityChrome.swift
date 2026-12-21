@@ -1,5 +1,73 @@
 import AppKit
 
+/// Converts Windows shortcut hints embedded in `UiStrings` (e.g. `Ctrl+Shift+T`, `Alt+Left`)
+/// into their macOS equivalents (`⇧⌘T`, `⌘[`) without modifying `Sources/Shared/UiStrings.swift`.
+enum MacShortcutText {
+    private static let replacements: [(String, String)] = [
+        // Multi-modifier combinations (longest / most specific first)
+        ("Ctrl+Shift+F11", "⌃⇧F11"),
+        ("Ctrl+Shift+F6", "⌃⇧F6"),
+        ("Ctrl+Shift+PgUp", "⌃⇧PgUp"),
+        ("Ctrl+Shift+PgDn", "⌃⇧PgDn"),
+        ("Ctrl+Shift+Tab", "⌃⇧⇥"),
+        ("Ctrl+Shift+T", "⇧⌘T"),
+        ("Ctrl+Shift+N", "⇧⌘N"),
+        ("Ctrl+Shift+E", "⇧⌘E"),
+        ("Ctrl+Shift+C", "⌥⌘C"),
+        ("Ctrl+Shift+.", "⌃⇧."),
+        ("Ctrl+Alt+C", "⌃⌥C"),
+        ("Ctrl+Alt+X", "⌃⌥X"),
+        ("Ctrl+Alt+O", "⌃⌥O"),
+        ("Alt+Shift+C", "⌥⇧C"),
+        ("Alt+Shift+W", "⌥⇧W"),
+        ("Shift+Delete", "⌥⌘⌫"),
+
+        // Navigation & Alt combinations (including localized arrow symbols in ko/zh-Hans/ja)
+        ("Alt+Left", "⌘["),
+        ("Alt+Right", "⌘]"),
+        ("Alt+Up", "⌘↑"),
+        ("Alt+←", "⌘["),
+        ("Alt+→", "⌘]"),
+        ("Alt+↑", "⌘↑"),
+        ("Alt+P", "⇧⌘P"),
+        ("Alt+D", "⌘L"),
+        ("Alt+1", "⌃1"),
+        ("Alt+2", "⌃2"),
+        ("Alt+3", "⌃3"),
+        ("Alt+4", "⌃4"),
+
+        // Single-modifier Ctrl combinations
+        ("Ctrl+Tab", "⌃⇥"),
+        ("Ctrl+1", "⌥⌘1"),
+        ("Ctrl+2", "⌥⌘2"),
+        ("Ctrl+3", "⌥⌘3"),
+        ("Ctrl+4", "⌥⌘4"),
+        ("Ctrl+T", "⌘T"),
+        ("Ctrl+W", "⌘W"),
+        ("Ctrl+F", "⌘F"),
+        ("Ctrl+K", "⌘K"),
+        ("Ctrl+L", "⌘L"),
+        ("Ctrl+D", "⌘D"),
+        ("Ctrl+N", "⌘N"),
+        ("Ctrl+C", "⌘C"),
+        ("Ctrl+X", "⌘X"),
+        ("Ctrl+V", "⌘V"),
+        ("Ctrl+Z", "⌘Z"),
+        ("Ctrl+S", "⌘S")
+    ]
+
+    static func adapt(_ text: String) -> String {
+        guard text.contains("Ctrl+") || text.contains("Alt+") || text.contains("Shift+") else {
+            return text
+        }
+        var result = text
+        for (windows, mac) in replacements where result.contains(windows) {
+            result = result.replacingOccurrences(of: windows, with: mac)
+        }
+        return result
+    }
+}
+
 /// Exact macOS CoreGraphics port of Windows `CloseHistoryButton.cs`:
 /// circular 270° counter-clockwise (Undo) or clockwise (Redo) arrow with crisp arrowhead.
 @MainActor
@@ -236,26 +304,26 @@ final class NavigationButtonsView: NSView {
     }
 
     private func refreshLocalization() {
-        back.toolTip = uiText("Back (Alt+Left); right-click for recent locations")
+        back.toolTip = MacShortcutText.adapt(uiText("Back (Alt+Left); right-click for recent locations"))
         back.setAccessibilityLabel(uiText("Back"))
 
-        forward.toolTip = uiText("Forward (Alt+Right); right-click for recent locations")
+        forward.toolTip = MacShortcutText.adapt(uiText("Forward (Alt+Right); right-click for recent locations"))
         forward.setAccessibilityLabel(uiText("Forward"))
 
-        up.toolTip = uiText("Up (Alt+Up)")
+        up.toolTip = MacShortcutText.adapt(uiText("Up (Alt+Up)"))
         up.setAccessibilityLabel(uiText("Go up"))
 
         if isRemote {
             chooseOrRefresh.symbolName = "arrow.clockwise"
-            chooseOrRefresh.toolTip = uiText("Refresh    F5")
+            chooseOrRefresh.toolTip = MacShortcutText.adapt(uiText("Refresh    F5"))
             chooseOrRefresh.setAccessibilityLabel(uiText("Refresh"))
         } else {
             chooseOrRefresh.symbolName = "folder"
-            chooseOrRefresh.toolTip = uiText("Browse for a folder: open folder picker")
+            chooseOrRefresh.toolTip = MacShortcutText.adapt(uiText("Browse for a folder: open folder picker"))
             chooseOrRefresh.setAccessibilityLabel(tr("Choose folder", "폴더 선택", "选择文件夹", "フォルダーを選択"))
         }
 
-        paneOptions.toolTip = uiText("Pane options: view mode, refresh, favorites")
+        paneOptions.toolTip = MacShortcutText.adapt(uiText("Pane options: view mode, refresh, favorites"))
         paneOptions.setAccessibilityLabel(tr("Pane options", "영역 옵션", "窗格选项", "ペインオプション"))
     }
 
@@ -446,7 +514,7 @@ struct StatusBarSegmentState: Equatable {
                 note += " · " + uiText("{0:N0} unreadable", "\(catalog.unreadableCount)")
             }
             if catalog.limitReached {
-                note += " · " + uiText("Limit reached. Narrow search folders (Ctrl+K).")
+                note += " · " + MacShortcutText.adapt(uiText("Limit reached. Narrow search folders (Ctrl+K)."))
             }
             return note
         }

@@ -35,6 +35,7 @@ final class TabGroupChipView: NSView {
     var group: TabBarGroupInfo { didSet { if group != oldValue { refreshMetadata(); needsDisplay = true } } }
     var dropJoinArmed = false { didSet { if dropJoinArmed != oldValue { needsDisplay = true } } }
     var dropJoinCount = 0 { didSet { if dropJoinCount != oldValue { needsDisplay = true } } }
+    var isKeyboardFocused = false { didSet { if isKeyboardFocused != oldValue { needsDisplay = true } } }
 
     var onToggleCollapse: (() -> Void)?
     var onShowMenu: ((NSEvent?) -> Void)?
@@ -203,6 +204,16 @@ final class TabGroupChipView: NSView {
                     .foregroundColor: colors.text,
                     .paragraphStyle: paragraph
                 ])
+            }
+        }
+
+        if isKeyboardFocused {
+            let ringRect = bounds.insetBy(dx: 1, dy: 1)
+            if ringRect.width > 2, ringRect.height > 2 {
+                let ring = NSBezierPath(roundedRect: ringRect, xRadius: ringRect.height / 2, yRadius: ringRect.height / 2)
+                Palette.accent.setStroke()
+                ring.lineWidth = Motion.increaseContrast ? 2.5 : 2.0
+                ring.stroke()
             }
         }
     }
@@ -486,7 +497,7 @@ private final class GroupEditorViewController: NSViewController, NSTextFieldDele
                 self?.actions.onMoveToPane(pane)
             }
             item.isEnabled = reason == nil
-            if let reason { item.toolTip = uiText(reason) }
+            if let reason { item.toolTip = MacShortcutText.adapt(uiText(reason)) }
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.maxX - 4, y: anchor.bounds.minY), in: anchor)
@@ -685,7 +696,7 @@ enum GroupCloseDialog {
         }
 
         if !deleteSaved {
-            alert.informativeText = uiText("You can reopen them with Ctrl+Shift+T after closing.")
+            alert.informativeText = MacShortcutText.adapt(uiText("You can reopen them with Ctrl+Shift+T after closing."))
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = uiText("Don't ask again")
         }
