@@ -101,17 +101,20 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
     private var opening = false
     private var openFailed = false
     private var finishing = false
-    private var finished = false
+    private var removeWorkingCopyOnClose = false
+    private var allowCloseWithoutPrompt = false
     private var stopping = false
     private var paused = false
     private var queuedAfterBusy = false
     private var lastSavedAt: Date?
     private var watchRevision: Int64 = 0
     private var waitingAttempts = 0
+    private var lastObservedFileStat: (mtime: Date?, size: Int64)?
 
     private var activeTask: Task<Void, Never>?
     private var debounceWorkItem: DispatchWorkItem?
     private var retryTimer: Timer?
+    private var pollTimer: Timer?
     private var dirWatcher: DispatchSourceFileSystemObject?
     private var fileWatcher: DispatchSourceFileSystemObject?
     private var stateObserver: NSObjectProtocol?
@@ -171,6 +174,7 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
         activeTask?.cancel()
         debounceWorkItem?.cancel()
         retryTimer?.invalidate()
+        pollTimer?.invalidate()
         dirWatcher?.cancel()
         fileWatcher?.cancel()
         if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
@@ -377,6 +381,31 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
             source.resume()
         }
         reattachFileWatcher(fileURL: fileURL)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.lastObservedFileStat = await Self.statFile(at: fileURL)
+        }
+        let poll = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.pollWorkingCopyIfNeeded(fileURL: fileURL)
+            }
+        }
+        RunLoop.main.add(poll, forMode: .common)
+        pollTimer = poll
+    }
+
+    private func pollWorkingCopyIfNeeded(fileURL: URL) async {
+        guard !paused, !busy, !finishing, !allowCloseWithoutPrompt else { return }
+        guard let current = await Self.statFile(at: fileURL) else { return }
+        if let prev = lastObservedFileStat {
+            if prev.mtime != current.mtime || prev.size != current.size {
+                lastObservedFileStat = current
+                reattachFileWatcher(fileURL: fileURL)
+                scheduleFileChangeCheck()
+            }
+        } else {
+            lastObservedFileStat = current
+        }
     }
 
     private func reattachFileWatcher(fileURL: URL) {
@@ -404,6 +433,8 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
         debounceWorkItem = nil
         retryTimer?.invalidate()
         retryTimer = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
         dirWatcher?.cancel()
         dirWatcher = nil
         fileWatcher?.cancel()
@@ -423,7 +454,7 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func onLocalChangeDetected() {
-        guard !paused, !finished else { return }
+        guard !paused, !allowCloseWithoutPrompt else { return }
         switch saveState {
         case .offline, .failed, .cancelled, .conflict:
             return
@@ -528,6 +559,7 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
             self.baselineStamp = updatedStamp
             self.baselineHashHex = captured.hashHex
             self.baselineLength = captured.length
+            self.lastObservedFileStat = await Self.statFile(at: localFileURL)
             let now = Date()
             self.lastSavedAt = now
             self.saveState = .saved(at: now)
@@ -595,6 +627,7 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func finishClicked(_ sender: Any?) {
         guard localFileURL != nil else {
+            allowCloseWithoutPrompt = true
             window?.close()
             return
         }
@@ -602,7 +635,8 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
         case .watching, .saved:
             break
         default:
-            window?.close()
+            // Problem state ("Keep copy and stop"): route through windowShouldClose confirmation.
+            window?.performClose(nil)
             return
         }
 
@@ -616,7 +650,7 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             defer {
                 self.finishing = false
-                if !self.finished {
+                if !self.allowCloseWithoutPrompt {
                     self.paused = false
                     self.renderState()
                 }
@@ -627,8 +661,10 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
                     return
                 }
             }
-            self.finished = true
-            self.window?.close()
+            self.removeWorkingCopyOnClose = true
+            self.allowCloseWithoutPrompt = true
+            self.finishing = false
+            self.window?.performClose(nil)
         }
     }
 
@@ -751,9 +787,8 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if opening || stopping || finishing || busy { return false }
         guard let localFileURL else { return true }
-        if finished {
+        if allowCloseWithoutPrompt {
             stopWatching()
-            removeWorkingCopyIfEmpty(localFileURL)
             return true
         }
         stopping = true
@@ -769,7 +804,8 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
             self.stopping = false
             if keepAndStop {
                 self.stopWatching()
-                self.finished = true
+                self.removeWorkingCopyOnClose = false
+                self.allowCloseWithoutPrompt = true
                 window.close()
             } else {
                 self.paused = false
@@ -782,6 +818,9 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         activeTask?.cancel()
         stopWatching()
+        if removeWorkingCopyOnClose, let localFileURL {
+            removeWorkingCopyIfEmpty(localFileURL)
+        }
         onClosed()
     }
 
@@ -791,6 +830,14 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
         let data: Data
         let hashHex: String
         let length: Int64
+    }
+
+    private static func statFile(at url: URL) async -> (mtime: Date?, size: Int64)? {
+        await Task.detached(priority: .utility) {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = (attrs[.size] as? NSNumber)?.int64Value else { return nil }
+            return (attrs[.modificationDate] as? Date, size)
+        }.value
     }
 
     private static func hashFile(at url: URL) async -> (hashHex: String, length: Int64)? {

@@ -195,7 +195,7 @@ final class SftpBrowserViewController: NSViewController,
     private var linkFileIcon: NSImage = NSWorkspace.shared.icon(for: .data)
 
     // File promise queue for Finder drag-out
-    private let filePromiseQueue: OperationQueue = {
+    private nonisolated let filePromiseQueue: OperationQueue = {
         let q = OperationQueue()
         q.name = "FolderSplitter.SftpFilePromiseQueue"
         q.maxConcurrentOperationCount = 2
@@ -1122,8 +1122,7 @@ final class SftpBrowserViewController: NSViewController,
     }
 
     nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
-        // Safe: `filePromiseQueue` is an immutable `let` OperationQueue.
-        MainActor.assumeIsolated { self.filePromiseQueue }
+        filePromiseQueue
     }
 
     nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
@@ -1220,7 +1219,8 @@ final class SftpBrowserViewController: NSViewController,
 
         if !remoteItems.isEmpty {
             let filtered = remoteItems.filter { item in
-                SftpPath.parent(item.path) != location.path
+                guard item.alias.caseInsensitiveCompare(location.alias) == .orderedSame else { return true }
+                return SftpPath.parent(item.path) != location.path
                     && item.path != location.path
                     && !SftpPath.isSameOrDescendant(item.path, location.path)
             }
@@ -1256,12 +1256,15 @@ final class SftpBrowserViewController: NSViewController,
             guard let sourceAlias = remoteItems.first?.alias else { return false }
             let sameAlias = remoteItems.allSatisfy { $0.alias.caseInsensitiveCompare(sourceAlias) == .orderedSame }
             guard sameAlias else { return false }
+            let isSameServer = sourceAlias.caseInsensitiveCompare(location.alias) == .orderedSame
             let sourcePaths = remoteItems.map(\.path).filter { p in
-                SftpPath.parent(p) != location.path && p != location.path && !SftpPath.isSameOrDescendant(p, location.path)
+                guard isSameServer else { return true }
+                return SftpPath.parent(p) != location.path
+                    && p != location.path
+                    && !SftpPath.isSameOrDescendant(p, location.path)
             }
             guard !sourcePaths.isEmpty else { return false }
 
-            let isSameServer = sourceAlias.caseInsensitiveCompare(location.alias) == .orderedSame
             let request = SftpTransferRequest(
                 sourceAlias: sourceAlias,
                 sourcePaths: sourcePaths,

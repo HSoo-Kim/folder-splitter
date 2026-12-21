@@ -927,15 +927,15 @@ final class SftpTransferSheetController: NSWindowController, NSWindowDelegate {
                 if elapsed >= 0.5 && update.bytesTransferred > 0 && update.bytesTransferred < totalBytes {
                     let rate = Double(update.bytesTransferred) / elapsed
                     let remainingSec = Double(totalBytes - update.bytesTransferred) / max(1, rate)
+                    let secs = Int(ceil(remainingSec))
                     let remainingText: String
-                    if remainingSec <= 1 {
+                    if secs <= 1 {
                         remainingText = uiText("1 second")
-                    } else if remainingSec < 60 {
-                        remainingText = uiText("{0} seconds", String(Int(ceil(remainingSec))))
-                    } else if remainingSec <= 60 {
-                        remainingText = uiText("1 minute")
+                    } else if secs < 60 {
+                        remainingText = uiText("{0} seconds", String(secs))
                     } else {
-                        remainingText = uiText("{0} minutes", String(Int(ceil(remainingSec / 60.0))))
+                        let mins = max(1, Int(ceil(remainingSec / 60.0)))
+                        remainingText = mins == 1 ? uiText("1 minute") : uiText("{0} minutes", String(mins))
                     }
                     rateLabel.stringValue = uiText(
                         "{0}/s · about {1} remaining",
