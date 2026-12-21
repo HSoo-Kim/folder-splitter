@@ -31,7 +31,7 @@
 - **Find files by name or path.** Type `Invoices/May` in the address bar or filter just the folder you're viewing. [Windows search benchmark](#search-speed)
 - **Preview before opening.** Check a photo or PDF without leaving the folder.
 
-**[New in Windows 0.10.1](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · Search multiple server folders without changing the start folder. The index updates automatically when other apps change files. Reconnecting picks up changes made while offline.
+**[New in Windows 0.10.2](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.2)** · Local folders now have a refresh button next to the address bar, in the same place as on server tabs. In a narrow pane it stays after the folder picker button hides. `F5` still works.
 
 **[New in Mac 0.2.0](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0)** · Full SFTP browsing, cross-pane transfers, Server Auto Save and live server search; 9-color tab groups and Saved Groups; 15 built-in plus OKLCH custom themes; 4 interface languages; inline archive browsing and browsable Recent items.
 
@@ -41,7 +41,7 @@
 
 | Download | Requirements | First launch |
 | --- | --- | --- |
-| **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
+| **[Windows 0.10.2 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.2/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
 | **[macOS 0.2.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 or later, Apple silicon or Intel | Unzip and move the app to Applications. [Mac guide](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) · [Release notes](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0) |
 
 ## Get started

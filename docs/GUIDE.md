@@ -1,4 +1,4 @@
-# Folder Splitter 0.10.1 for Windows
+# Folder Splitter 0.10.2 for Windows
 
 [← Overview and downloads](../README.md) · **English** · [한국어](GUIDE.ko.md) · [日本語](GUIDE.ja.md) · [简体中文](GUIDE.zh-CN.md)
 

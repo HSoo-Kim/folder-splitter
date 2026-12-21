@@ -31,7 +31,7 @@
 - **이름과 경로로 검색** — 주소창에 `청구서/5월`을 입력해 찾거나 지금 연 폴더에서만 목록을 걸러 보세요. [Windows 검색 속도 비교](#search-speed)
 - **사진과 PDF 미리 보기** — 폴더를 벗어나지 않고 파일 내용을 확인할 수 있습니다.
 
-**[Windows 0.10.1의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 시작 폴더를 바꾸지 않고 여러 서버 폴더를 함께 검색할 수 있습니다. 다른 프로그램에서 파일을 추가하거나 이름을 바꾸고, 옮기거나 삭제해도 검색 색인이 자동으로 갱신됩니다. 연결이 끊긴 동안의 변경은 다시 연결할 때 반영됩니다.
+**[Windows 0.10.2의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.2)** · 로컬 폴더에도 주소창 옆에 새로고침 버튼이 생겼습니다. 서버 탭과 같은 자리에 있고, 영역이 좁아지면 폴더 선택 버튼을 먼저 숨기고 새로고침 버튼은 남깁니다. `F5`도 그대로 쓸 수 있습니다.
 
 **[Mac 0.2.0의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0)** · SFTP 서버 탐색, 영역 간 파일 전송, 서버 자동 저장, 실시간 서버 검색을 지원합니다. 9가지 색상의 탭 그룹과 저장된 그룹, 기본 테마 15종과 OKLCH 사용자 지정 테마, 4개 언어, 압축 파일 내부 탐색 및 최근 항목 보기를 추가했습니다.
 
@@ -41,7 +41,7 @@
 
 | 다운로드 | 지원 환경 | 실행 방법 |
 | --- | --- | --- |
-| **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
+| **[Windows 0.10.2 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.2/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
 | **[macOS 0.2.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0) |
 
 ## 시작하기
