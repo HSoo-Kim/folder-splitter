@@ -198,46 +198,15 @@ final class FileGroupHeaderView: NSTableCellView {
     }
 }
 
-/// Resolves the active file list font honoring `AppSettings.fontFamily` via `NSFontManager`
-/// so family names (e.g. "Apple SD Gothic Neo", "Helvetica Neue", "Pretendard") always apply.
+/// Resolves the active file list font via `Typography` (which resolves `AppSettings.fontFamily`
+/// through `NSFontManager` with PostScript/system fallbacks).
 @MainActor
 enum FileListTypography {
-    private static func pointSize(for size: TextSize) -> CGFloat {
-        switch size {
-        case .small: return 12
-        case .medium: return 13
-        case .large: return 15
-        }
-    }
-
     static func list(_ size: TextSize) -> NSFont {
-        let pt = pointSize(for: size)
-        if let family = SettingsStore.shared.settings.fontFamily, !family.isEmpty {
-            if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: pt) {
-                return font
-            }
-            if let font = NSFont(name: family, size: pt) {
-                return font
-            }
-        }
-        return Typography.list(size)
+        Typography.list(size)
     }
 
     static func listSecondary(_ size: TextSize) -> NSFont {
-        let pt = pointSize(for: size)
-        if let family = SettingsStore.shared.settings.fontFamily, !family.isEmpty {
-            let base = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: pt)
-                ?? NSFont(name: family, size: pt)
-            if let base {
-                let descriptor = base.fontDescriptor.addingAttributes([
-                    .featureSettings: [[
-                        NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
-                        NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector
-                    ]]
-                ])
-                return NSFont(descriptor: descriptor, size: pt) ?? base
-            }
-        }
-        return Typography.listSecondary(size)
+        Typography.listSecondary(size)
     }
 }

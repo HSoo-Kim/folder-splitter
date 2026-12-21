@@ -269,7 +269,7 @@ final class SftpBrowserViewController: NSViewController,
         tableView.doubleAction = #selector(tableDoubleClicked(_:))
         tableView.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         tableView.setDraggingSourceOperationMask([.copy], forLocal: false)
-        tableView.registerForDraggedTypes([.fileURL, .folderSplitterRemoteItems])
+        tableView.registerForDraggedTypes([.fileURL, .folderSplitterRemoteItems, .folderSplitterArchiveItems])
 
         let colName = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(SortColumn.name.rawValue))
         colName.title = uiText("Name")
@@ -1113,12 +1113,26 @@ final class SftpBrowserViewController: NSViewController,
 
         let draggedRows = tableView.selectedRowIndexes.contains(row) ? tableView.selectedRowIndexes : IndexSet(integer: row)
         let isFirstDragged = (row == draggedRows.first)
-        let allRemoteStrings: [String]? = isFirstDragged ? draggedRows.compactMap { idx -> String? in
+        var allRemoteStrings: [String]? = isFirstDragged ? draggedRows.compactMap { idx -> String? in
             guard idx >= 0 && idx < visibleEntries.count else { return nil }
             let item = visibleEntries[idx]
             guard !item.isLink, let p = try? SftpPath.join(location.path, item.name) else { return nil }
             return SftpPath(alias: location.alias, path: p).description
         } : nil
+
+        if isFirstDragged, var strings = allRemoteStrings {
+            let primaryURLs = draggedRows.compactMap { idx -> URL? in
+                guard idx >= 0 && idx < visibleEntries.count else { return nil }
+                let item = visibleEntries[idx]
+                guard !item.isLink, let p = try? SftpPath.join(location.path, item.name) else { return nil }
+                return LocationURL.sftpURL(alias: location.alias, posixPath: p)
+            }
+            let extraRemotes = FileDragAccumulator.shared.additionalURLs(for: self, draggedURLs: primaryURLs)
+                .filter(LocationURL.isSFTP(_:))
+                .map(LocationURL.serialize(_:))
+            strings.append(contentsOf: extraRemotes)
+            allRemoteStrings = strings
+        }
 
         let provider = SftpRemoteFilePromiseProvider(
             fileType: fileType,
@@ -1131,6 +1145,10 @@ final class SftpBrowserViewController: NSViewController,
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
         notifyActivated()
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        FileDragAccumulator.shared.endDrag(operation: operation)
     }
 
     nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
@@ -1224,8 +1242,9 @@ final class SftpBrowserViewController: NSViewController,
             return []
         }
         let pb = info.draggingPasteboard
+        let archiveURLs = FileListViewController.readArchiveDragURLs(from: pb)
         let urls = FileDrop.readURLs(from: pb)
-        guard !urls.isEmpty else {
+        guard !urls.isEmpty || !archiveURLs.isEmpty else {
             hideDropOverlay()
             return []
         }
@@ -1243,16 +1262,18 @@ final class SftpBrowserViewController: NSViewController,
                     && item.path != location.path
                     && !SftpPath.isSameOrDescendant(item.path, location.path)
             }
-            guard !filtered.isEmpty else {
+            if !filtered.isEmpty {
+                let label = uiText("Copy to {0}", location.alias) + "\n" + location.path
+                showDropOverlay(text: label)
+                return .copy
+            }
+            if localItems.isEmpty && archiveURLs.isEmpty {
                 hideDropOverlay()
                 return []
             }
-            let label = uiText("Copy to {0}", location.alias) + "\n" + location.path
-            showDropOverlay(text: label)
-            return .copy
         }
 
-        if !localItems.isEmpty {
+        if !localItems.isEmpty || !archiveURLs.isEmpty {
             let label = uiText("Upload to {0}", location.alias) + "\n" + location.path
             showDropOverlay(text: label)
             return .copy
@@ -1267,40 +1288,118 @@ final class SftpBrowserViewController: NSViewController,
         guard canTransfer, !inTrash else { return false }
         notifyActivated()
 
+        let archiveURLs = FileListViewController.readArchiveDragURLs(from: info.draggingPasteboard)
         let urls = FileDrop.readURLs(from: info.draggingPasteboard)
         let remoteItems = urls.compactMap { LocationURL.sftpPath(from: $0) }
         let localItems = urls.filter { $0.isFileURL }
+        var handled = false
 
         if !remoteItems.isEmpty {
-            guard let sourceAlias = remoteItems.first?.alias else { return false }
-            let sameAlias = remoteItems.allSatisfy { $0.alias.caseInsensitiveCompare(sourceAlias) == .orderedSame }
-            guard sameAlias else { return false }
-            let isSameServer = sourceAlias.caseInsensitiveCompare(location.alias) == .orderedSame
-            let sourcePaths = remoteItems.map(\.path).filter { p in
-                guard isSameServer else { return true }
-                return SftpPath.parent(p) != location.path
-                    && p != location.path
-                    && !SftpPath.isSameOrDescendant(p, location.path)
+            var byAlias: [String: (alias: String, paths: [String])] = [:]
+            var aliasOrder: [String] = []
+            for item in remoteItems {
+                let isSameServer = item.alias.caseInsensitiveCompare(location.alias) == .orderedSame
+                if isSameServer {
+                    guard SftpPath.parent(item.path) != location.path,
+                          item.path != location.path,
+                          !SftpPath.isSameOrDescendant(item.path, location.path) else { continue }
+                }
+                let key = item.alias.lowercased()
+                if byAlias[key] == nil {
+                    byAlias[key] = (item.alias, [item.path])
+                    aliasOrder.append(key)
+                } else {
+                    byAlias[key]?.paths.append(item.path)
+                }
             }
-            guard !sourcePaths.isEmpty else { return false }
-
-            let request = SftpTransferRequest(
-                sourceAlias: sourceAlias,
-                sourcePaths: sourcePaths,
-                destinationAlias: location.alias,
-                destinationDirectory: location.path,
-                direction: isSameServer ? .sameServerCopy : .serverToServer
-            )
-            triggerRemoteTransfer(request)
-            return true
+            for key in aliasOrder {
+                guard let group = byAlias[key], !group.paths.isEmpty else { continue }
+                let isSameServer = group.alias.caseInsensitiveCompare(location.alias) == .orderedSame
+                let request = SftpTransferRequest(
+                    sourceAlias: group.alias,
+                    sourcePaths: group.paths,
+                    destinationAlias: location.alias,
+                    destinationDirectory: location.path,
+                    direction: isSameServer ? .sameServerCopy : .serverToServer
+                )
+                triggerRemoteTransfer(request)
+                handled = true
+            }
         }
 
         if !localItems.isEmpty {
             triggerUpload(localURLs: localItems)
-            return true
+            handled = true
         }
 
-        return false
+        if !archiveURLs.isEmpty {
+            uploadArchiveItems(archiveURLs)
+            handled = true
+        }
+
+        return handled
+    }
+
+    private func uploadArchiveItems(_ archiveURLs: [URL]) {
+        let destAlias = location.alias
+        let destPath = location.path
+        Task { [weak self] in
+            let extracted = await Task.detached(priority: .userInitiated) { () -> (staging: URL, items: [URL], errors: [String]) in
+                let staging = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("FolderSplitter-ArchiveUpload-\(UUID().uuidString)", isDirectory: true)
+                var out: [URL] = []
+                var errors: [String] = []
+                for url in archiveURLs {
+                    guard let (archive, innerPath) = ArchiveReader.parse(url), !innerPath.isEmpty else { continue }
+                    do {
+                        out.append(try ArchiveReader.extractEntry(innerPath, from: archive, to: staging))
+                    } catch ArchiveReaderError.notAFile {
+                        do { out.append(try ArchiveReader.extractDirectory(innerPath, from: archive, to: staging)) }
+                        catch { errors.append(error.localizedDescription) }
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+                return (staging, out, errors)
+            }.value
+            guard let self else {
+                try? FileManager.default.removeItem(at: extracted.staging)
+                return
+            }
+            if !extracted.items.isEmpty {
+                let request = SftpTransferRequest(
+                    sourceAlias: nil,
+                    sourcePaths: extracted.items.map { $0.standardizedFileURL.path },
+                    destinationAlias: destAlias,
+                    destinationDirectory: destPath,
+                    direction: .upload
+                )
+                if let window = self.view.window, let hook = UIHooks.presentSftpTransfer {
+                    hook(request, window) { [weak self] _ in
+                        try? FileManager.default.removeItem(at: extracted.staging)
+                        self?.reload()
+                    }
+                } else if let workspace = self.workspace {
+                    let summary = await workspace.transfer(
+                        request,
+                        progress: { _ in },
+                        resolveConflict: { _ in SftpConflictResolution(choice: .keepBoth) }
+                    )
+                    try? FileManager.default.removeItem(at: extracted.staging)
+                    self.reload()
+                    if let error = summary.errorMessage {
+                        self.postStatus(error)
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: extracted.staging)
+                }
+            } else {
+                try? FileManager.default.removeItem(at: extracted.staging)
+            }
+            if !extracted.errors.isEmpty {
+                self.postStatus(extracted.errors.joined(separator: " "))
+            }
+        }
     }
 
     func handleDraggingExited() {
@@ -1463,11 +1562,15 @@ final class SftpBrowserViewController: NSViewController,
             return true
         }
 
-        // Esc (53) -> Cancel pending server op
-        if keyCode == 53 && flags.isEmpty && isPendingOperation {
-            notifyActivated()
-            performServerAction(.cancel)
-            return true
+        // Esc (53) -> Clear cross-pane drag accumulator and cancel pending server op
+        if keyCode == 53 && flags.isEmpty {
+            FileDragAccumulator.shared.clear()
+            if isPendingOperation {
+                notifyActivated()
+                performServerAction(.cancel)
+                return true
+            }
+            return false
         }
 
         // Delete / Backspace keys:
@@ -2308,6 +2411,7 @@ final class SftpBrowserViewController: NSViewController,
 private final class SftpBrowserRootView: NSView {
     var onActivate: (() -> Void)?
     override func mouseDown(with event: NSEvent) {
+        FileDragAccumulator.shared.clear()
         onActivate?()
         super.mouseDown(with: event)
     }
@@ -2528,6 +2632,53 @@ private final class SftpTableRowView: NSTableRowView {
 private final class SftpRemoteTableView: NSTableView {
     weak var owner: SftpBrowserViewController?
     var emptyOverlayText: String = ""
+    private var didStartDragInMouseDown = false
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let clickedRow = row(at: point)
+        let commandHeld = event.modifierFlags.contains(.command)
+        let hitRow = clickedRow >= 0 && clickedRow < numberOfRows
+        let hitSelected = hitRow && selectedRowIndexes.contains(clickedRow)
+
+        if let owner {
+            if event.clickCount >= 2 || !owner.canTransfer {
+                FileDragAccumulator.shared.clear()
+            } else {
+                FileDragAccumulator.shared.mouseDown(in: owner, commandHeld: commandHeld, hitSelectedItem: hitSelected)
+            }
+        }
+
+        didStartDragInMouseDown = false
+        super.mouseDown(with: event)
+
+        if let owner, owner.canTransfer, event.clickCount < 2, !didStartDragInMouseDown {
+            FileDragAccumulator.shared.mouseUp(in: owner, commandClickOnItem: commandHeld && hitRow)
+        }
+        didStartDragInMouseDown = false
+    }
+
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
+        didStartDragInMouseDown = true
+        var allItems = items
+        if let owner, owner.canTransfer {
+            let extras = FileDragAccumulator.shared.additionalURLs(for: owner, draggedURLs: owner.dragParticipantURLs)
+            let extraLocal = extras.filter(LocationURL.isLocal(_:))
+            if !extraLocal.isEmpty {
+                let anchorFrame = items.first?.draggingFrame ?? NSRect(x: 0, y: 0, width: 120, height: 22)
+                for (offset, url) in extraLocal.enumerated() {
+                    let dragItem = NSDraggingItem(pasteboardWriter: url as NSURL)
+                    let icon = NSWorkspace.shared.icon(forFile: url.path)
+                    icon.size = NSSize(width: 20, height: 20)
+                    let shifted = anchorFrame.offsetBy(dx: CGFloat(offset + 1) * 4, dy: CGFloat(offset + 1) * 4)
+                    dragItem.setDraggingFrame(shifted, contents: icon)
+                    allItems.append(dragItem)
+                }
+            }
+            FileDragAccumulator.shared.beginDrag()
+        }
+        return super.beginDraggingSession(with: allItems, event: event, source: source)
+    }
 
     override func keyDown(with event: NSEvent) {
         if owner?.handleTableKeyDown(event) == true { return }
@@ -2628,4 +2779,12 @@ private final class SftpBrowserMenuAction: NSObject {
     private let handler: @MainActor () -> Void
     init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
     @objc func run(_ sender: Any?) { handler() }
+}
+
+extension SftpBrowserViewController: CrossPaneDragParticipant {
+    var dragParticipantView: NSView? { isViewLoaded ? view : nil }
+    var dragParticipantURLs: [URL] {
+        guard canTransfer, hasTransferableSelection else { return [] }
+        return selectedURLs
+    }
 }

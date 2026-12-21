@@ -2,6 +2,7 @@ import AppKit
 import CoreServices
 import Darwin
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 struct FileListSnapshot: Sendable {
     let items: [FileItem]
@@ -33,8 +34,43 @@ enum FileListReader {
         .ubiquitousItemHasUnresolvedConflictsKey
     ]
 
-    static func read(_ folder: URL, showHidden: Bool) throws -> FileListSnapshot {
+    static func read(_ folder: URL, showHidden: Bool, recentFolders: [URL] = []) throws -> FileListSnapshot {
         try Task.checkCancellation()
+        if let (archive, innerPath) = ArchiveReader.parse(folder) {
+            let allEntries = try ArchiveReader.listEntries(in: archive, innerPath: innerPath)
+            try Task.checkCancellation()
+            let items = showHidden ? allEntries : allEntries.filter { !$0.isHidden }
+            var fileBytes: Int64 = 0
+            for item in items {
+                if let size = item.size, size > 0 {
+                    let (sum, overflow) = fileBytes.addingReportingOverflow(size)
+                    fileBytes = overflow ? Int64.max : sum
+                }
+            }
+            return FileListSnapshot(items: items, fileBytes: fileBytes, identities: [:],
+                                    directory: folder, directoryIdentity: nil,
+                                    ubiquitousDownloads: [:])
+        }
+        if RecentItemsReader.isRecentLocation(folder) {
+            let items = RecentItemsReader.read(recentFolders: recentFolders, showHidden: showHidden)
+            try Task.checkCancellation()
+            var fileBytes: Int64 = 0
+            var identities: [URL: String] = [:]
+            identities.reserveCapacity(items.count)
+            for item in items {
+                if let size = item.size, size > 0 {
+                    let (sum, overflow) = fileBytes.addingReportingOverflow(size)
+                    fileBytes = overflow ? Int64.max : sum
+                }
+                if let vals = try? item.url.resourceValues(forKeys: [.fileResourceIdentifierKey, .volumeIdentifierKey]),
+                   let id = identity(vals) {
+                    identities[item.url] = id
+                }
+            }
+            return FileListSnapshot(items: items, fileBytes: fileBytes, identities: identities,
+                                    directory: folder, directoryIdentity: nil,
+                                    ubiquitousDownloads: [:])
+        }
         let (directory, directoryValues) = try resolvedTarget(folder)
         guard directoryValues.isDirectory == true, directoryValues.isPackage != true else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR),
@@ -154,6 +190,9 @@ enum FileListReader {
     }
 
     static func failureMessage(_ error: Error, folder: URL) -> String {
+        if let archiveError = error as? ArchiveReaderError {
+            return archiveError.localizedDescription
+        }
         let name = PathText.nfc(folder.lastPathComponent.isEmpty ? folder.path : folder.lastPathComponent)
         let nsError = error as NSError
         let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
@@ -178,6 +217,9 @@ enum FileListReader {
 
     /// Resolve navigation identity off-main before enumerating a possible ancestor link.
     static func directoryLocation(_ folder: URL) throws -> (url: URL, identity: String?) {
+        if ArchiveReader.isArchiveLocation(folder) || RecentItemsReader.isRecentLocation(folder) {
+            return (folder, nil)
+        }
         let (directory, values) = try resolvedTarget(folder)
         guard values.isDirectory == true, values.isPackage != true else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR),
@@ -188,7 +230,13 @@ enum FileListReader {
 
     /// Alias resolution may contact a volume, so navigation must not do it on the main thread.
     static func resolvedFolder(_ item: FileItem) async -> URL? {
-        await Task.detached(priority: .userInitiated) { () -> URL? in
+        if ArchiveReader.isArchiveLocation(item.url) {
+            return item.isDirectory ? item.url : nil
+        }
+        if RecentItemsReader.isRecentLocation(item.url) {
+            return item.url
+        }
+        return await Task.detached(priority: .userInitiated) { () -> URL? in
             guard let (url, values) = try? resolvedTarget(item.url),
                   values.isDirectory == true, values.isPackage != true else { return nil }
             return url
@@ -433,6 +481,28 @@ final class FileListIconCache {
     /// Only cache lookup and request bookkeeping happen on the main thread.
     func image(for item: FileItem, size: CGFloat, thumbnail: Bool, scale: CGFloat? = nil,
                completion: @escaping (NSImage) -> Void) -> NSImage? {
+        if !item.url.isFileURL {
+            let ext = (item.name as NSString).pathExtension.lowercased()
+            let key = "virtual|\(item.isDirectory)|\(item.typeIdentifier ?? ext)"
+            if let cached = cache.object(forKey: key as NSString) { return cached }
+            if pending[key] != nil {
+                pending[key]?.append(completion)
+                return nil
+            }
+            pending[key] = [completion]
+            let isDirectory = item.isDirectory
+            let typeID = item.typeIdentifier
+            workers.addOperation { [weak self] in
+                let icon = Self.virtualIcon(isDirectory: isDirectory, ext: ext, typeIdentifier: typeID)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let callbacks = self.pending.removeValue(forKey: key) else { return }
+                    self.store(icon, key: key, pixels: 32)
+                    callbacks.forEach { $0(icon) }
+                }
+            }
+            return nil
+        }
+
         let edge = size.isFinite ? min(max(size, 1), 1_024) : 72
         let requestedScale = scale ?? NSScreen.main?.backingScaleFactor ?? 2
         let backingScale = requestedScale.isFinite ? min(max(requestedScale, 1), 8) : 2
@@ -520,6 +590,19 @@ final class FileListIconCache {
             return image
         }
         return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    nonisolated private static func virtualIcon(isDirectory: Bool, ext: String, typeIdentifier: String?) -> NSImage {
+        if isDirectory {
+            return NSWorkspace.shared.icon(for: .folder)
+        }
+        if let typeIdentifier, let type = UTType(typeIdentifier) {
+            return NSWorkspace.shared.icon(for: type)
+        }
+        if !ext.isEmpty, let type = UTType(filenameExtension: ext) {
+            return NSWorkspace.shared.icon(for: type)
+        }
+        return NSWorkspace.shared.icon(for: .data)
     }
 
     /// Fits the thumbnail into the tile. Page-like thumbnails (documents, PDFs, text) are white

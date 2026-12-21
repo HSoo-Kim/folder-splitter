@@ -33,7 +33,12 @@ final class FileListViewController: NSViewController {
             return overflow ? Int64.max : sum
         }
     }
+    var isArchiveView: Bool { folder.map(ArchiveReader.isArchiveLocation(_:)) ?? false }
+    var isRecentView: Bool { folder.map(RecentItemsReader.isRecentLocation(_:)) ?? false }
+    var isVirtualView: Bool { isArchiveView || isRecentView }
+    var activeArchiveURL: URL? { folder.flatMap(ArchiveReader.parse(_:))?.archive }
     var selectedArchiveURL: URL? {
+        if let activeArchiveURL { return activeArchiveURL }
         guard selectedURLs.count == 1,
               let item = selectedItems.first,
               !item.isDirectory,
@@ -95,6 +100,12 @@ final class FileListViewController: NSViewController {
     var springURL: URL?
     var dragTarget: URL?
     var lastSettings = SettingsStore.shared.settings
+    nonisolated let archivePromiseQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "FolderSplitter.archive-drag-promise"
+        q.maxConcurrentOperationCount = 2
+        return q
+    }()
 
     init(host: FileListHost) {
         self.host = host
@@ -210,7 +221,7 @@ final class FileListViewController: NSViewController {
             stateStack.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48)
         ])
 
-        let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .folderSplitterRemoteItems]
+        let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .folderSplitterRemoteItems, .folderSplitterArchiveItems]
         view.registerForDraggedTypes(dragTypes)
         outline.registerForDraggedTypes(dragTypes)
         outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
@@ -254,11 +265,11 @@ final class FileListViewController: NSViewController {
         loadViewIfNeeded()
         presentationGeneration += 1
         presentationTask?.cancel()
-        let folder = folder.standardizedFileURL
+        let folder = folder.isFileURL ? folder.standardizedFileURL : folder
         let changed = self.folder != folder
         self.folder = folder
         pendingSelection = selecting
-        if let expected = renameAfterLoadURL, expected.deletingLastPathComponent().standardizedFileURL != folder { renameAfterLoadURL = nil }
+        if let expected = renameAfterLoadURL, !folder.isFileURL || expected.deletingLastPathComponent().standardizedFileURL != folder { renameAfterLoadURL = nil }
         if changed {
             automaticReloadTask?.cancel(); automaticReloadTask = nil
             watcherUpdateTask?.cancel(); watcherUpdateTask = nil
@@ -271,7 +282,21 @@ final class FileListViewController: NSViewController {
             recursivelyExpanding.removeAll()
             collapsedGroupIDs.removeAll()
             comparisonManualColumnWidth = false
-            viewSettings = AppServices.shared.viewMemory.viewSettings(for: folder) ?? SettingsStore.shared.settings.defaultView
+            if let saved = AppServices.shared.viewMemory.viewSettings(for: folder) {
+                viewSettings = saved
+            } else if RecentItemsReader.isRecentLocation(folder) {
+                var recentDefaults = SettingsStore.shared.settings.defaultView
+                recentDefaults.sortKey = .modified
+                recentDefaults.ascending = false
+                viewSettings = recentDefaults
+            } else {
+                viewSettings = SettingsStore.shared.settings.defaultView
+            }
+            let dragMask: NSDragOperation = ArchiveReader.isArchiveLocation(folder) ? [.copy] : [.copy, .move, .generic]
+            outline.setDraggingSourceOperationMask(dragMask, forLocal: false)
+            outline.setDraggingSourceOperationMask(dragMask, forLocal: true)
+            collection.setDraggingSourceOperationMask(dragMask, forLocal: false)
+            collection.setDraggingSourceOperationMask(dragMask, forLocal: true)
             updateAppearance()
         }
         if !changed, loadingTask != nil {
@@ -303,6 +328,7 @@ final class FileListViewController: NSViewController {
             host?.fileListContentDidChange(self)
         }
         let hidden = SettingsStore.shared.settings.showHiddenFiles
+        let recentFolders = RecentItemsReader.isRecentLocation(folder) ? AppServices.shared.history.recentFolders : []
         let expandedFolders = changedFolder ? [] : Array(expanded)
         let previousIdentities = itemIdentities
         loadingTask = Task { [weak self] in
@@ -310,7 +336,7 @@ final class FileListViewController: NSViewController {
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .userInitiated) { () -> Result<(FileListSnapshot, [URL: FileListSnapshot]), Error> in
                 do {
-                    let root = try FileListReader.read(folder, showHidden: hidden)
+                    let root = try FileListReader.read(folder, showHidden: hidden, recentFolders: recentFolders)
                     var children: [URL: FileListSnapshot] = [:]
                     var locations = Dictionary(root.identities.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
                     for url in expandedFolders.sorted(by: { $0.path.count < $1.path.count }) {
@@ -434,7 +460,7 @@ final class FileListViewController: NSViewController {
             let scrollView = self.isIconView ? self.iconScroll : self.scroll
             let origin = scrollView.contentView.bounds.origin
             var nextNodes: [URL: FileNode] = [:]
-            var ancestorPaths: Set<String> = [folder.standardizedFileURL.path]
+            var ancestorPaths: Set<String> = [Self.locationKey(folder)]
             var ancestorIdentities = Set<String>()
             if let location = self.directoryLocations[folder] {
                 ancestorPaths.insert(location.path)
@@ -446,7 +472,7 @@ final class FileListViewController: NSViewController {
                     node.item = item
                     node.parent = parent
                     if nextNodes[item.url] == nil { nextNodes[item.url] = node }
-                    let path = item.url.standardizedFileURL.path
+                    let path = Self.locationKey(item.url)
                     let identity = self.itemIdentities[item.url]
                     let location = self.directoryLocations[item.url]
                     let repeatsPath = paths.contains(path) || location.map { paths.contains($0.path) } == true
@@ -924,9 +950,15 @@ final class FileListViewController: NSViewController {
             privacy.isHidden = !(reason.contains(tr("Privacy", "개인정보 보호", "隐私", "プライバシー")))
             stateStack.isHidden = false
         case .loaded where roots.isEmpty:
-            message.stringValue = filterText.isEmpty
-                ? uiText("This folder is empty.")
-                : tr("No matching items", "일치하는 항목 없음", "没有匹配的项目", "一致する項目はありません")
+            if !filterText.isEmpty {
+                message.stringValue = tr("No matching items", "일치하는 항목 없음", "没有匹配的项目", "一致する項目はありません")
+            } else if isArchiveView {
+                message.stringValue = tr("This archive folder is empty.", "이 압축 폴더가 비어 있습니다.", "此压缩文件夹为空。", "このアーカイブフォルダーは空です。")
+            } else if isRecentView {
+                message.stringValue = uiText("No recent locations")
+            } else {
+                message.stringValue = uiText("This folder is empty.")
+            }
             stateStack.isHidden = false
         default: stateStack.isHidden = true
         }
@@ -946,13 +978,18 @@ final class FileListViewController: NSViewController {
         if reload { reloadPreservingState() } else { rebuildPresentation() }
     }
     @objc private func itemsProduced(_ notification: Notification) {
-        guard let current = folder?.standardizedFileURL else { return }
-        if let target = notification.userInfo?["folder"] as? URL, target.standardizedFileURL == current,
+        if isRecentView {
+            reloadPreservingState()
+            return
+        }
+        guard let current = folder, current.isFileURL else { return }
+        let stdCurrent = current.standardizedFileURL
+        if let target = notification.userInfo?["folder"] as? URL, target.isFileURL, target.standardizedFileURL == stdCurrent,
            let items = notification.userInfo?["items"] as? [URL], !items.isEmpty {
             show(target, selecting: items)
             return
         }
-        if let sources = notification.userInfo?["sourceFolders"] as? Set<URL>, sources.contains(current) {
+        if let sources = notification.userInfo?["sourceFolders"] as? Set<URL>, sources.contains(stdCurrent) {
             reloadPreservingState()
         }
     }
@@ -964,6 +1001,12 @@ final class FileListViewController: NSViewController {
     }
     private func installWatcher() {
         watcherUpdateTask?.cancel()
+        if isVirtualView {
+            watcher?.stop()
+            watcher = nil
+            watchedFolders.removeAll()
+            return
+        }
         watcherUpdateTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard let self, !Task.isCancelled, let folder = self.folder else { return }
@@ -1011,7 +1054,7 @@ final class FileListViewController: NSViewController {
         var ancestorPaths = Set<String>()
         var ancestorIdentities = Set<String>()
         if let folder {
-            ancestorPaths.insert(folder.standardizedFileURL.path)
+            ancestorPaths.insert(Self.locationKey(folder))
             if let location = directoryLocations[folder] {
                 ancestorPaths.insert(location.path)
                 if let identity = location.identity { ancestorIdentities.insert(identity) }
@@ -1019,7 +1062,7 @@ final class FileListViewController: NSViewController {
         }
         var ancestor = node.parent
         while let parent = ancestor {
-            ancestorPaths.insert(parent.item.url.standardizedFileURL.path)
+            ancestorPaths.insert(Self.locationKey(parent.item.url))
             if let identity = itemIdentities[parent.item.url] { ancestorIdentities.insert(identity) }
             if let location = directoryLocations[parent.item.url] {
                 ancestorPaths.insert(location.path)
@@ -1037,7 +1080,7 @@ final class FileListViewController: NSViewController {
             let worker = Task.detached(priority: .userInitiated) { () -> Result<(source: FileListSnapshot?, displayed: [FileItem]), Error> in
                 do {
                     let location = try FileListReader.directoryLocation(url)
-                    if paths.contains(location.url.standardizedFileURL.path)
+                    if paths.contains(Self.locationKey(location.url))
                         || location.identity.map({ identities.contains($0) }) == true {
                         return .success((nil, []))
                     }
@@ -1118,6 +1161,10 @@ final class FileListViewController: NSViewController {
         column.isHidden.toggle()
         sender.state = column.isHidden ? .off : .on
     }
+
+    nonisolated static func locationKey(_ url: URL) -> String {
+        url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
+    }
 }
 
 final class FileNode: NSObject {
@@ -1133,7 +1180,16 @@ private struct FileListDirectoryLocation {
     let path: String
     let identity: String?
     init(_ snapshot: FileListSnapshot) {
-        path = snapshot.directory.standardizedFileURL.path
+        path = snapshot.directory.isFileURL ? snapshot.directory.standardizedFileURL.path : snapshot.directory.absoluteString
         identity = snapshot.directoryIdentity
     }
+}
+
+extension FileListViewController: CrossPaneDragParticipant {
+    var dragParticipantView: NSView? { isViewLoaded ? view : nil }
+    var dragParticipantURLs: [URL] { isArchiveView ? [] : selectedURLs }
+}
+
+extension NSPasteboard.PasteboardType {
+    static let folderSplitterArchiveItems = NSPasteboard.PasteboardType("io.github.hsoo-kim.FolderSplitter.archiveItems")
 }

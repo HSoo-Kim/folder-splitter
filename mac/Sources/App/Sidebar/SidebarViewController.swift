@@ -1124,8 +1124,11 @@ private final class SidebarPinDropContainer: NSView {
         for outline in [quickAccessOutline, favoritesOutline, tree] {
             let matchingRow = (0..<outline.numberOfRows).first { row in
                 guard let node = outline.item(atRow: row) as? SidebarNode,
-                      let url = node.url,
                       let active = activeFolder else { return false }
+                if node.kind == .recentItems {
+                    return RecentItemsReader.isRecentLocation(active)
+                }
+                guard let url = node.url else { return false }
                 return LocationURL.sameLocation(url, active)
             }
             if let matchingRow {
@@ -1358,11 +1361,13 @@ private final class SidebarPinDropContainer: NSView {
         let disposition: OpenDisposition = newTab ? .newTab(activate: activateTab) : .current
 
         if node.kind == .recentItems {
+            let recentDisposition: OpenDisposition = newTab ? .newTab(activate: activateTab) : .current
             if let onOpenRecentItems {
-                onOpenRecentItems(disposition)
+                onOpenRecentItems(recentDisposition)
             } else {
-                showRecentItemsPopover(at: row, in: outline)
+                navigator?.open(RecentItemsReader.locationURL, disposition: recentDisposition)
             }
+            synchronizeSelection()
             return
         }
 
@@ -1394,6 +1399,16 @@ private final class SidebarPinDropContainer: NSView {
             let openItem = NSMenuItem(title: uiText("Open"), action: #selector(menuOpenRecentItems), keyEquivalent: "")
             openItem.target = self
             menu.addItem(openItem)
+            let newTabItem = NSMenuItem(title: uiText("Open in new tab"), action: #selector(menuOpenRecentItemsNewTab), keyEquivalent: "")
+            newTabItem.target = self
+            menu.addItem(newTabItem)
+            let otherPaneItem = NSMenuItem(title: tr("Open in other pane", "다른 영역에서 열기", "在另一个窗格中打开", "別のペインで開く"), action: #selector(menuOpenRecentItemsOtherPane), keyEquivalent: "")
+            otherPaneItem.target = self
+            menu.addItem(otherPaneItem)
+            let newWindowItem = NSMenuItem(title: uiText("Open in new window"), action: #selector(menuOpenRecentItemsNewWindow), keyEquivalent: "")
+            newWindowItem.target = self
+            menu.addItem(newWindowItem)
+            menu.addItem(.separator())
             let clearItem = NSMenuItem(title: uiText("Forget frequently opened folders"), action: #selector(menuClearRecents), keyEquivalent: "")
             clearItem.target = self
             menu.addItem(clearItem)
@@ -1450,11 +1465,28 @@ private final class SidebarPinDropContainer: NSView {
     }
 
     @objc private func menuOpenRecentItems() {
+        openRecentItems(disposition: .current)
+    }
+
+    @objc private func menuOpenRecentItemsNewTab() {
+        openRecentItems(disposition: .newTab(activate: true))
+    }
+
+    @objc private func menuOpenRecentItemsOtherPane() {
+        openRecentItems(disposition: .otherPane)
+    }
+
+    @objc private func menuOpenRecentItemsNewWindow() {
+        openRecentItems(disposition: .newWindow)
+    }
+
+    private func openRecentItems(disposition: OpenDisposition) {
         if let onOpenRecentItems {
-            onOpenRecentItems(.current)
-        } else if let row = quickAccessNodes.firstIndex(where: { $0.kind == .recentItems }) {
-            showRecentItemsPopover(at: row, in: quickAccessOutline)
+            onOpenRecentItems(disposition)
+        } else {
+            navigator?.open(RecentItemsReader.locationURL, disposition: disposition)
         }
+        synchronizeSelection()
     }
 
     @objc private func menuClearRecents() {

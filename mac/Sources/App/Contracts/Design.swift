@@ -84,21 +84,26 @@ enum Typography {
         }
     }
 
+    private static func customFont(size pt: CGFloat) -> NSFont? {
+        guard let raw = SettingsStore.shared.settings.fontFamily else { return nil }
+        let family = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !family.isEmpty else { return nil }
+        if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: pt) {
+            return font
+        }
+        return NSFont(name: family, size: pt)
+    }
+
     /// File list text. Honors `AppSettings.fontFamily` when configured; otherwise system font.
     static func list(_ size: TextSize) -> NSFont {
         let pt = pointSize(for: size)
-        if let family = SettingsStore.shared.settings.fontFamily,
-           let custom = NSFont(name: family, size: pt) {
-            return custom
-        }
-        return .systemFont(ofSize: pt)
+        return customFont(size: pt) ?? .systemFont(ofSize: pt)
     }
 
     /// Secondary columns (date, size, kind) use tabular figures so digits line up.
     static func listSecondary(_ size: TextSize) -> NSFont {
         let pt = pointSize(for: size)
-        if let family = SettingsStore.shared.settings.fontFamily,
-           let custom = NSFont(name: family, size: pt) {
+        if let custom = customFont(size: pt) {
             let descriptor = custom.fontDescriptor.addingAttributes([
                 .featureSettings: [[
                     NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
