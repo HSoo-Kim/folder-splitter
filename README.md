@@ -2,12 +2,13 @@
   <a href="#download">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-en-dark.webp">
-      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-en-light.webp" alt="Folder Splitter: four folders in one window, with separate tabs for projects, documents, photos and archives">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-en-light.webp" alt="Folder Splitter: PC and server in one window. Up to four panes, with SFTP support on Windows.">
     </picture>
   </a>
-  <p><strong>Folder Splitter</strong> is an open-source file manager for Windows and macOS.<br>Compare up to four folders side by side, copy files between panes and save your layout for next time.</p>
+  <p><strong>On Windows, open local and SFTP server folders side by side</strong> to transfer, search and edit files.<br>Folder Splitter is an open-source file manager for Windows and macOS that shows up to four folders in one window.</p>
   <p>
     <a href="#download"><strong>Download</strong></a> ·
+    <a href="#sftp"><strong>Connect to a server</strong></a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md">Windows guide</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac guide</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/issues">Report an issue</a><br>
@@ -23,11 +24,11 @@
 
 ## Features
 
-- **Keep both folders in sight.** Drag the divider to give one pane more room. Switch back to a single pane without closing the other tabs.
+- **[Manage server files](#sftp) on Windows.** Use `F2` to rename, `Ctrl+Shift+N` to create a folder and `Ctrl+Shift+.` to show or hide dotfiles.
+- **Keep folders in sight.** Drag the divider to give one pane more room. Switch back to a single pane without closing the other tabs.
 - **Save a workspace.** Reopen a project with its folders, tabs and layout in place.
 - **Find files by name or path.** Type `Invoices/May` in the address bar or filter just the folder you're viewing. [Windows search benchmark](#search-speed)
 - **Preview before opening.** Check a photo or PDF without leaving the folder.
-- **Work with SFTP on Windows.** Open a server beside a local folder, drag files between them and edit remote documents in local apps.
 
 **[New in Windows 0.10.1](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · Search multiple server folders without changing the start folder. The index updates automatically when other apps change files. Reconnecting picks up changes made while offline.
 
@@ -49,6 +50,14 @@ Choose your language next to the globe at the top right. Press `F1` for shortcut
 3. **Save your layout.** Choose **Workspaces → Save current workspace...** and give it a name. Open it later to bring back the same panes and tabs.
 
 By default, the app starts when you sign in to Windows and stays in the notification area when you close the last window. Choose **Settings → Exit** to quit.
+
+<a id="sftp"></a>
+
+## Open local and server folders side by side (Windows · SFTP)
+
+1. **Connect.** Press `Ctrl+2` to split the window, click the right pane and press `Ctrl+K`. Once connected, the tab shows a server icon and the server alias.
+2. **Upload or download.** Drag files or folders to the opposite pane. Confirm the source and destination before transferring.
+3. **Save back to the server.** Double-click a remote document or code file to edit it on your PC. Keep **Server Auto Save** open and press `Ctrl+S` in your local app to update the original. Saving under a different name does not upload the new file.
 
 ## Find a file
 

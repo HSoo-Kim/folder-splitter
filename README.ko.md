@@ -2,12 +2,13 @@
   <a href="#download">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-dark.webp">
-      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-light.webp" alt="Folder Splitter에서 프로젝트, 문서, 사진, 보관함을 한 창에 열고 영역마다 탭을 따로 쓰는 모습">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-light.webp" alt="Folder Splitter — 내 PC와 서버를 한 창에. 최대 4분할 화면과 Windows용 SFTP 서버 연결 기능">
     </picture>
   </a>
-  <p><strong>Folder Splitter</strong>는 Windows와 macOS에서 쓰는 오픈 소스 파일 관리자입니다.<br>폴더를 최대 네 개까지 나란히 열어 파일을 비교하고, 자주 쓰는 폴더와 탭 배치를 저장해 두세요.</p>
+  <p><strong>Windows에서는 내 PC와 SFTP 서버 폴더를 나란히 열 수 있습니다.</strong><br>두 폴더 사이에서 파일을 주고받고, 서버 파일을 검색해 PC에서 편집하세요.<br>Folder Splitter는 Windows와 macOS용 오픈 소스 파일 관리자입니다.</p>
   <p>
     <a href="#download"><strong>다운로드</strong></a> ·
+    <a href="#sftp"><strong>서버 연결</strong></a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md">Windows 사용법</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md">Mac 사용법</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/issues">문제 신고</a><br>
@@ -23,11 +24,11 @@
 
 ## 주요 기능
 
-- **폴더 나란히 열기** — 구분선을 끌어 한쪽을 넓히세요. 한 영역만 보도록 바꿔도 다른 영역의 탭은 그대로 남습니다.
+- **[서버 파일 관리](#sftp) (Windows)** — 서버에서도 `F2`로 이름을 바꾸고 `Ctrl+Shift+N`으로 폴더를 만드세요. `Ctrl+Shift+.`으로 숨김 파일도 볼 수 있습니다.
+- **폴더 나란히 열기** — 폴더를 최대 네 개까지 열고 구분선을 끌어 크기를 조절하세요. 한 영역만 보도록 바꿔도 다른 영역의 탭은 그대로 남습니다.
 - **작업 구성 저장** — 프로젝트마다 자주 쓰는 폴더와 탭을 저장해 두고 한 번에 다시 여세요.
 - **이름과 경로로 검색** — 주소창에 `청구서/5월`을 입력해 찾거나 지금 연 폴더에서만 목록을 걸러 보세요. [Windows 검색 속도 비교](#search-speed)
 - **사진과 PDF 미리 보기** — 폴더를 벗어나지 않고 파일 내용을 확인할 수 있습니다.
-- **Windows에서 SFTP 사용** — 내 PC와 서버 폴더 사이로 파일을 끌어다 놓고, 서버 문서는 PC에 설치된 앱에서 편집하세요.
 
 **[Windows 0.10.1의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 시작 폴더를 바꾸지 않고 여러 서버 폴더를 함께 검색할 수 있습니다. 다른 프로그램에서 파일을 추가하거나 이름을 바꾸고, 옮기거나 삭제해도 검색 색인이 자동으로 갱신됩니다. 연결이 끊긴 동안의 변경은 다시 연결할 때 반영됩니다.
 
@@ -49,6 +50,14 @@
 3. **작업 구성 저장하기** — `작업 구성 → 현재 구성 저장...`을 선택하고 이름을 붙이세요. 다음에 폴더 배치와 탭을 한 번에 불러올 수 있습니다.
 
 기본 설정에서는 Windows에 로그인할 때 앱이 자동으로 시작되고 마지막 창을 닫아도 알림 영역에 남습니다. 앱을 완전히 닫으려면 `설정 → 종료`를 선택하세요.
+
+<a id="sftp"></a>
+
+## 내 PC와 서버를 나란히 열기 (Windows · SFTP)
+
+1. **연결** — `Ctrl+2`로 화면을 나누고 오른쪽 영역에서 `Ctrl+K`를 누르세요. 서버에 연결하면 탭에 서버 아이콘과 별칭이 표시됩니다.
+2. **업로드와 다운로드** — 파일이나 폴더를 반대쪽 영역으로 끌어다 놓으세요. 전송 전에 출발지와 도착지를 확인할 수 있습니다.
+3. **서버에 저장** — 서버의 문서나 코드를 두 번 클릭해 PC에서 편집하세요. **서버 자동 저장** 창을 열어 둔 채 같은 파일에 `Ctrl+S`로 저장하면 서버 원본에 반영됩니다. 다른 이름으로 저장한 파일은 전송되지 않습니다.
 
 ## 파일 찾기
 

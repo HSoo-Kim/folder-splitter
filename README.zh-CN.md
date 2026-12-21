@@ -2,12 +2,13 @@
   <a href="#download">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-zh-CN-dark.webp">
-      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-zh-CN-light.webp" alt="Folder Splitter 的四个窗格分别打开项目、文档、照片和归档文件夹，各有独立的标签页">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-zh-CN-light.webp" alt="Folder Splitter：电脑与服务器，一个窗口。最多四栏，Windows 版支持 SFTP。">
     </picture>
   </a>
-  <p><strong>Folder Splitter</strong> 是一款适用于 Windows 和 macOS 的开源文件管理器。<br>在同一窗口并排比较最多四个文件夹，跨窗格复制文件，保存常用布局和标签页。</p>
+  <p><strong>在 Windows 上并排打开本地和 SFTP 服务器的文件夹</strong>，即可传输、搜索和编辑文件。<br>Folder Splitter 是一款适用于 Windows 和 macOS 的开源文件管理器，可在同一窗口显示最多四个文件夹。</p>
   <p>
     <a href="#download"><strong>下载</strong></a> ·
+    <a href="#sftp"><strong>连接服务器</strong></a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md">Windows 使用指南</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac 使用指南（英文）</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/issues">反馈问题</a><br>
@@ -23,11 +24,11 @@
 
 ## 主要功能
 
+- **[管理服务器文件](#sftp)（Windows 版）。** 按 `F2` 重命名，按 `Ctrl+Shift+N` 新建文件夹，按 `Ctrl+Shift+.` 显示或隐藏以点开头的文件。
 - **并排浏览文件夹。** 拖动分隔线调整窗格大小。切回单窗格时，其他窗格的标签页仍会保留。
 - **保存工作区。** 一次重新打开项目所需的文件夹、标签页和布局。
 - **按名称或路径查找。** 在地址栏输入 `发票/5月`，也可以只筛选当前文件夹。[Windows 搜索速度对比](#search-speed)
 - **预览照片和 PDF。** 无需离开当前文件夹就能查看文件内容。
-- **在 Windows 上使用 SFTP。** 在本地和服务器窗格之间拖放文件，用本地应用编辑远程文档。
 
 **[Windows 0.10.1 的新功能](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 无需更改起始文件夹即可同时搜索多个服务器文件夹。其他程序创建、重命名、移动或删除文件后，搜索索引会自动更新。断开连接期间的变化会在重新连接时同步。
 
@@ -49,6 +50,14 @@
 3. **保存布局。** 选择“工作区 → 保存当前工作区...”，为这组窗格和标签页命名，下次就能一起打开。
 
 默认情况下，应用会在登录 Windows 时自动启动。关闭最后一个窗口后，应用仍在通知区域运行。选择“设置 → 退出”即可完全退出。
+
+<a id="sftp"></a>
+
+## 并排打开本地与服务器文件夹（Windows 版 · SFTP）
+
+1. **连接。** 按 `Ctrl+2` 分栏，单击右侧窗格，再按 `Ctrl+K`。连接成功后，标签页会显示服务器图标和别名。
+2. **上传与下载。** 将文件或文件夹拖到另一侧窗格。传输前可确认来源和目标位置。
+3. **保存到服务器。** 双击服务器上的文档或代码文件，在本机编辑。保持**服务器自动保存**窗口开启，按 `Ctrl+S` 保存原文件即可更新服务器上的文件。另存为其他名称的文件不会上传。
 
 ## 查找文件
 

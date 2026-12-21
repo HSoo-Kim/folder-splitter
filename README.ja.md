@@ -2,12 +2,13 @@
   <a href="#download">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ja-dark.webp">
-      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ja-light.webp" alt="Folder Splitter でプロジェクト、書類、写真、保管庫を別々のタブで開いた 4 ペイン表示">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ja-light.webp" alt="Folder Splitter：PC とサーバーをひとつの画面に。最大 4 分割、Windows 版は SFTP に対応。">
     </picture>
   </a>
-  <p><strong>Folder Splitter</strong> は Windows と macOS 向けのオープンソースのファイルマネージャーです。<br>最大 4 つのフォルダーを並べてファイルを比較し、よく使う配置とタブを保存できます。</p>
+  <p><strong>Windows 版では PC と SFTP サーバーのフォルダーを並べて</strong>、ファイルの転送・検索・編集ができます。<br>Folder Splitter は最大 4 つのフォルダーを同時に表示できる、Windows と macOS 向けのオープンソースのファイルマネージャーです。</p>
   <p>
     <a href="#download"><strong>ダウンロード</strong></a> ·
+    <a href="#sftp"><strong>サーバーに接続</strong></a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md">Windows 版ガイド</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac 版ガイド（英語）</a> ·
     <a href="https://github.com/HSoo-Kim/folder-splitter/issues">不具合の報告</a><br>
@@ -23,11 +24,11 @@
 
 ## 主な機能
 
+- **[サーバー上のファイル管理](#sftp)（Windows 版）。** `F2` で名前を変更し、`Ctrl+Shift+N` でフォルダーを作成できます。`Ctrl+Shift+.` でドットから始まるファイルの表示を切り替えます。
 - **フォルダーを並べて表示。** 境界線をドラッグして幅を調整できます。1 ペインに戻しても他のタブは閉じません。
 - **作業セットを保存。** プロジェクトごとにフォルダーとタブの配置をまとめて開き直せます。
 - **名前やパスで検索。** アドレスバーに `請求書/5月` と入力して探すほか、表示中のフォルダーだけを絞り込めます。[Windows での検索速度の比較](#search-speed)
 - **写真や PDF をプレビュー。** フォルダーを離れずに内容を確認できます。
-- **Windows で SFTP に接続。** ローカルとサーバーの間でファイルをドラッグして転送し、サーバー上の文書を手元のアプリで編集できます。
 
 **[Windows 版 0.10.1 の変更点](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 開始フォルダーを変えずに複数のサーバーフォルダーをまとめて検索できます。他のアプリでのファイルの追加、改名、移動、削除を自動で反映します。切断中の変更は再接続時に反映されます。
 
@@ -49,6 +50,14 @@
 3. **配置を保存する**　「作業セット → 現在の作業セットを保存...」で名前を付けると、同じ配置とタブをまとめて開き直せます。
 
 初期設定では Windows へのサインイン時に起動し、最後のウィンドウを閉じても通知領域に残ります。完全に終了するには「設定 → 終了」を選びます。
+
+<a id="sftp"></a>
+
+## PC とサーバーのフォルダーを並べて開く（Windows 版・SFTP）
+
+1. **接続。** `Ctrl+2` で画面を分割し、右のペインをクリックして `Ctrl+K` を押します。接続するとタブにサーバーのアイコンと別名が表示されます。
+2. **アップロードとダウンロード。** ファイルやフォルダーを反対側のペインにドラッグします。転送前にコピー元とコピー先を確認できます。
+3. **サーバーに保存。** サーバー上の文書やコードをダブルクリックし、PC で編集します。**サーバーに自動保存** ウィンドウを開いたまま `Ctrl+S` で上書き保存すると、サーバーの元ファイルに反映されます。別名で保存したファイルは転送されません。
 
 ## ファイルを探す
 
