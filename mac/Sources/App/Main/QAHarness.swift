@@ -832,29 +832,28 @@ private final class QARunner {
             return
         }
         front.activatePane(first)
-        // Sidebar ▸ Recent Folders: click a fixture folder there (never a Favorite: those are the
-        // real Desktop/Documents/Downloads, which would trigger privacy prompts).
+        // Sidebar ▸ Favorites: pin a fixture folder, click its row in the Favorites section,
+        // verify navigation, and clean up (never click real Desktop/Documents/Downloads).
         var sidebarOK = false
         var sidebarDetail = "no row"
-        if let outline = views(named: "SidebarOutline", in: content).first(where: { $0.accessibilityIdentifier() == AccessibilityID.sidebar }) as? NSOutlineView {
+        let sidebarTarget = url("Projects")
+        AppServices.shared.favorites.add(sidebarTarget, at: 0)
+        if let outline = views(named: "SidebarOutline", in: content).first(where: { $0.accessibilityIdentifier() == "fs.sidebar.favorites" }) as? NSOutlineView {
             func title(_ row: Int) -> String? {
                 guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { return nil }
                 return views(named: "NSTextField", in: cell).compactMap { ($0 as? NSTextField)?.stringValue }.first { !$0.isEmpty }
             }
-            let recents = AppServices.shared.history.recentFolders.filter { PathText.isWithin($0, fixture) }
-            sidebarDetail = "rows=" + (0..<outline.numberOfRows).compactMap(title).joined(separator: "|") + " recents=" + recents.map(\.lastPathComponent).joined(separator: "|")
-            let header = (0..<outline.numberOfRows).first { title($0) == tr("Recent Folders", "최근 사용한 폴더") }
-            if let header, let (row, target) = ((header + 1)..<outline.numberOfRows).lazy.compactMap({ row -> (Int, URL)? in
-                guard let name = title(row), let match = recents.first(where: { TabState.displayName(of: $0) == name }) else { return nil }
-                return (row, match)
-            }).first {
+            _ = await waitFor(2) { (0..<outline.numberOfRows).contains { title($0) == "Projects" } }
+            sidebarDetail = "rows=" + (0..<outline.numberOfRows).compactMap(title).joined(separator: "|")
+            if let row = (0..<outline.numberOfRows).first(where: { title($0) == "Projects" }) {
                 outline.scrollRowToVisible(row)
                 let rect = outline.rect(ofRow: row)
                 await click(outline, at: NSPoint(x: rect.midX, y: rect.midY))
-                sidebarOK = await waitFor(3) { self.pane.currentFolder?.path == target.path }
-                sidebarDetail = "\(target.lastPathComponent)→\(pane.currentFolder?.lastPathComponent ?? "nil")"
+                sidebarOK = await waitFor(3) { self.pane.currentFolder?.path == sidebarTarget.path }
+                sidebarDetail = "\(sidebarTarget.lastPathComponent)→\(pane.currentFolder?.lastPathComponent ?? "nil")"
             }
         }
+        AppServices.shared.favorites.remove(sidebarTarget)
         // Tab click: select the first tab of pane 1 (earlier steps may have moved its other tabs away).
         if first.tabs.count < 2 {
             first.addTab(folder: fixture)

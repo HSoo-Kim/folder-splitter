@@ -3,6 +3,7 @@ import Foundation
 /// Turns any URL the user asked to open into "show this folder, select these items".
 /// Folders and volumes open as themselves; files, packages and apps open their parent with the
 /// item selected; aliases and symbolic links to folders open the target folder.
+/// Remote `sftp://` URLs are resolved via `AppServices.shared.sftp` and never touch local disk.
 enum LocationResolver {
     struct Target: Sendable, Equatable {
         let folder: URL
@@ -10,11 +11,32 @@ enum LocationResolver {
     }
 
     static func resolve(_ url: URL) async -> Target {
-        await Task.detached(priority: .userInitiated) { resolveNow(url) }.value
+        if let remote = LocationURL.sftpPath(from: url) {
+            return await resolveRemote(url, remote: remote)
+        }
+        return await Task.detached(priority: .userInitiated) { resolveNow(url) }.value
     }
 
-    /// Synchronous variant for background contexts. Touches the disk.
+    @MainActor
+    private static func resolveRemote(_ url: URL, remote: SftpPath) async -> Target {
+        let normalized = LocationURL.normalize(url)
+        guard let sftp = AppServices.shared?.sftp,
+              sftp.connectionState(for: remote.alias).isConnected else {
+            return Target(folder: normalized, selection: [])
+        }
+        if let entry = try? await sftp.stat(alias: remote.alias, path: remote.path),
+           !entry.isDirectory,
+           let parent = LocationURL.parent(of: normalized) {
+            return Target(folder: parent, selection: [normalized])
+        }
+        return Target(folder: normalized, selection: [])
+    }
+
+    /// Synchronous variant for background contexts. Touches the disk for local URLs only.
     static func resolveNow(_ url: URL) -> Target {
+        if LocationURL.isSFTP(url) {
+            return Target(folder: LocationURL.normalize(url), selection: [])
+        }
         let standardized = url.standardizedFileURL
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey]
         guard let values = try? standardized.resourceValues(forKeys: keys) else {

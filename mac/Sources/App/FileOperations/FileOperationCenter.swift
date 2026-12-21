@@ -38,8 +38,20 @@ final class FileOperationCenter: FileOperating {
     init() { undoManager.groupsByEvent = false }
 
     func transfer(_ items: [URL], to folder: URL, mode: TransferMode) async -> FileOperationOutcome {
-        let action = mode == .copy ? tr("Copy", "복사하기") : tr("Move", "이동")
-        let title = mode == .copy ? tr("Copying \(items.count) items to “\(folder.lastPathComponent)”", "항목 \(items.count)개를 ‘\(folder.lastPathComponent)’에 복사하는 중") : tr("Moving \(items.count) items to “\(folder.lastPathComponent)”", "항목 \(items.count)개를 ‘\(folder.lastPathComponent)’(으)로 이동하는 중")
+        let anyRemote = LocationURL.isSFTP(folder) || items.contains(where: LocationURL.isSFTP(_:))
+        if anyRemote {
+            return await transferRemote(items, to: folder, mode: mode)
+        }
+        let action = mode == .copy ? uiText("Copy") : tr("Move", "이동", "移动", "移動")
+        let title = mode == .copy
+            ? tr("Copying \(items.count) items to “\(folder.lastPathComponent)”",
+                 "항목 \(items.count)개를 ‘\(folder.lastPathComponent)’에 복사하는 중",
+                 "正在将 \(items.count) 个项目复制到“\(folder.lastPathComponent)”",
+                 "\(items.count) 個の項目を“\(folder.lastPathComponent)”へコピー中")
+            : tr("Moving \(items.count) items to “\(folder.lastPathComponent)”",
+                 "항목 \(items.count)개를 ‘\(folder.lastPathComponent)’(으)로 이동하는 중",
+                 "正在将 \(items.count) 个项目移动到“\(folder.lastPathComponent)”",
+                 "\(items.count) 個の項目を“\(folder.lastPathComponent)”へ移動中")
         let operation = beginProgress(title)
         let engine = self.engine
         let result = await engine.transfer(items, to: folder, mode: mode, cancellation: operation.token, progress: { operation.snapshot.set($0) }, conflict: { [weak self] conflict in
@@ -48,6 +60,239 @@ final class FileOperationCenter: FileOperating {
         })
         endProgress(operation.id)
         return finish(result, action: action)
+    }
+
+    private func transferRemote(_ items: [URL], to folder: URL, mode: TransferMode) async -> FileOperationOutcome {
+        guard let sftp = AppServices.shared?.sftp else {
+            return .init(failures: items.map { .init(url: $0, message: uiText("The server connection was closed.")) })
+        }
+        // Same-server move uses non-overwriting SFTP rename directly.
+        if mode == .move,
+           let dstRemote = LocationURL.sftpPath(from: folder),
+           items.allSatisfy({ LocationURL.sftpPath(from: $0)?.alias.caseInsensitiveCompare(dstRemote.alias) == .orderedSame }) {
+            let grouped = Dictionary(grouping: items.compactMap(LocationURL.sftpPath(from:))) { SftpPath.parent($0.path) }
+            var produced: [URL] = []
+            var failures: [FileOperationFailure] = []
+            for (srcDir, paths) in grouped {
+                do {
+                    let entries = try await sftp.listDirectory(alias: dstRemote.alias, path: srcDir)
+                    let entryMap = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0) })
+                    let selectedEntries = paths.compactMap { entryMap[SftpPath.leaf($0.path)] }
+                    guard !selectedEntries.isEmpty else { continue }
+                    try await sftp.move(alias: dstRemote.alias, from: srcDir, entries: selectedEntries, to: dstRemote.path)
+                    for p in paths {
+                        if let joined = try? SftpPath.join(dstRemote.path, SftpPath.leaf(p.path)),
+                           let u = LocationURL.sftpURL(alias: dstRemote.alias, posixPath: joined) {
+                            produced.append(u)
+                        }
+                    }
+                } catch {
+                    for p in paths {
+                        let u = LocationURL.sftpURL(p) ?? folder
+                        failures.append(.init(url: u, message: error.localizedDescription))
+                    }
+                }
+            }
+            if !failures.isEmpty { showFailures(failures) }
+            return FileOperationOutcome(produced: produced, failures: failures)
+        }
+
+        // Cross-endpoint or same-server copy routes through the interactive SFTP Transfer sheet.
+        guard let hostWindow = (NSApp.mainWindow as? MainWindow)
+            ?? (NSApp.keyWindow as? MainWindow)
+            ?? (NSApp.delegate as? AppDelegate)?.frontController?.window,
+              let presentHook = UIHooks.presentSftpTransfer else {
+            return .init(failures: items.map { .init(url: $0, message: uiText("The server connection was closed.")) })
+        }
+
+        let dstRemote = LocationURL.sftpPath(from: folder)
+        let firstRemote = items.compactMap(LocationURL.sftpPath(from:)).first
+        let request: SftpTransferRequest
+        if let dstRemote, firstRemote == nil {
+            request = SftpTransferRequest(
+                sourceAlias: nil,
+                sourcePaths: items.filter(\.isFileURL).map { $0.standardizedFileURL.path },
+                destinationAlias: dstRemote.alias,
+                destinationDirectory: dstRemote.path,
+                direction: .upload
+            )
+        } else if let srcRemote = firstRemote, dstRemote == nil {
+            let paths = items.compactMap(LocationURL.sftpPath(from:)).filter {
+                $0.alias.caseInsensitiveCompare(srcRemote.alias) == .orderedSame
+            }.map(\.path)
+            request = SftpTransferRequest(
+                sourceAlias: srcRemote.alias,
+                sourcePaths: paths,
+                destinationAlias: nil,
+                destinationDirectory: folder.standardizedFileURL.path,
+                direction: .download
+            )
+        } else if let srcRemote = firstRemote, let dstRemote {
+            let paths = items.compactMap(LocationURL.sftpPath(from:)).filter {
+                $0.alias.caseInsensitiveCompare(srcRemote.alias) == .orderedSame
+            }.map(\.path)
+            request = SftpTransferRequest(
+                sourceAlias: srcRemote.alias,
+                sourcePaths: paths,
+                destinationAlias: dstRemote.alias,
+                destinationDirectory: dstRemote.path,
+                direction: .serverToServer
+            )
+        } else {
+            return .init()
+        }
+
+        let summary = await withCheckedContinuation { continuation in
+            presentHook(request, hostWindow) { continuation.resume(returning: $0) }
+        }
+        if let err = summary.errorMessage {
+            return .init(failures: [.init(url: items.first ?? folder, message: err)], cancelled: summary.cancelled)
+        }
+        return .init(cancelled: summary.cancelled)
+    }
+
+    func supportsTrash(for url: URL) -> Bool {
+        if let remote = LocationURL.sftpPath(from: url) {
+            return AppServices.shared?.sftp?.connectionState(for: remote.alias).isConnected == true
+                && !SftpPath.inTrash(remote.path)
+        }
+        return url.isFileURL
+    }
+
+    func deletePermanently(_ items: [URL]) async -> FileOperationOutcome {
+        backgroundOperations += 1
+        defer { backgroundOperations -= 1 }
+        var failures: [FileOperationFailure] = []
+        let remoteItems = items.compactMap { url -> (URL, SftpPath)? in
+            LocationURL.sftpPath(from: url).map { (url, $0) }
+        }
+        let localItems = items.filter(\.isFileURL)
+
+        if !localItems.isEmpty {
+            let localFailures = await Task.detached(priority: .userInitiated) {
+                localItems.compactMap { item -> FileOperationFailure? in
+                    do {
+                        try FileManager.default.removeItem(at: item)
+                        return nil
+                    } catch {
+                        return FileOperationFailure(url: item, message: error.localizedDescription)
+                    }
+                }
+            }.value
+            failures += localFailures
+        }
+
+        if !remoteItems.isEmpty {
+            if let sftp = AppServices.shared?.sftp {
+                let grouped = Dictionary(grouping: remoteItems) { "\($0.1.alias.lowercased())\0\(SftpPath.parent($0.1.path))" }
+                for (_, group) in grouped {
+                    guard let first = group.first?.1 else { continue }
+                    let dir = SftpPath.parent(first.path)
+                    do {
+                        let listing = try await sftp.listDirectory(alias: first.alias, path: dir)
+                        let map = Dictionary(uniqueKeysWithValues: listing.map { ($0.name, $0) })
+                        let entries = group.compactMap { map[SftpPath.leaf($0.1.path)] }
+                        if !entries.isEmpty {
+                            try await sftp.deletePermanently(alias: first.alias, in: dir, entries: entries)
+                        }
+                    } catch {
+                        for (url, _) in group {
+                            failures.append(FileOperationFailure(url: url, message: error.localizedDescription))
+                        }
+                    }
+                }
+            } else {
+                for (url, _) in remoteItems {
+                    failures.append(FileOperationFailure(url: url, message: uiText("The server connection was closed.")))
+                }
+            }
+        }
+
+        if !failures.isEmpty { showFailures(failures) }
+        return FileOperationOutcome(failures: failures)
+    }
+
+    func renameAsync(_ item: URL, to newName: String) async throws -> URL {
+        if let remote = LocationURL.sftpPath(from: item) {
+            guard let sftp = AppServices.shared?.sftp else {
+                throw SftpProtocolError.notConnected
+            }
+            let dir = SftpPath.parent(remote.path)
+            let leaf = SftpPath.leaf(remote.path)
+            let listing = try await sftp.listDirectory(alias: remote.alias, path: dir)
+            guard let entry = listing.first(where: { $0.name == leaf }) else {
+                throw SftpProtocolError.status(.noSuchFile, uiText("This server folder does not exist."))
+            }
+            try await sftp.rename(alias: remote.alias, in: dir, entry: entry, to: newName)
+            let nextPath = try SftpPath.join(dir, newName)
+            return LocationURL.sftpURL(alias: remote.alias, posixPath: nextPath) ?? item
+        }
+        let engine = self.engine
+        let target = try await Task.detached(priority: .userInitiated) {
+            try engine.rename(item, to: newName)
+        }.value
+        register([.renameBatch([.init(from: target, to: item)])], action: uiText("Rename"))
+        return target
+    }
+
+    func renameAsync(_ renames: [FileRename]) async throws -> [URL] {
+        guard !renames.isEmpty else { return [] }
+        if renames.contains(where: { LocationURL.isSFTP($0.item) }) {
+            var produced: [URL] = []
+            produced.reserveCapacity(renames.count)
+            for item in renames {
+                produced.append(try await renameAsync(item.item, to: item.newName))
+            }
+            return produced
+        }
+        let engine = self.engine
+        let targets = try await Task.detached(priority: .userInitiated) {
+            try engine.rename(renames)
+        }.value
+        register([.renameBatch(zip(targets, renames).map { .init(from: $0.0, to: $0.1.item) })], action: uiText("Rename"))
+        return targets
+    }
+
+    func newFolderAsync(in folder: URL) async throws -> URL {
+        if let remote = LocationURL.sftpPath(from: folder) {
+            guard let sftp = AppServices.shared?.sftp else {
+                throw SftpProtocolError.notConnected
+            }
+            let existing = Set((try? await sftp.listDirectory(alias: remote.alias, path: remote.path).map(\.name)) ?? [])
+            let base = uiText("New folder")
+            var candidate = base
+            var n = 2
+            while existing.contains(candidate) {
+                candidate = "\(base) (\(n))"
+                n += 1
+            }
+            try await sftp.createDirectory(alias: remote.alias, in: remote.path, name: candidate)
+            let createdPath = try SftpPath.join(remote.path, candidate)
+            return LocationURL.sftpURL(alias: remote.alias, posixPath: createdPath) ?? folder
+        }
+        let engine = self.engine
+        let target = try await Task.detached(priority: .userInitiated) {
+            try engine.newFolder(in: folder)
+        }.value
+        register([.trash(target)], action: uiText("New folder"))
+        return target
+    }
+
+    func extract(_ archive: URL, to destination: URL) async -> FileOperationOutcome {
+        let title = uiText("Extracting {0}...", archive.lastPathComponent)
+        let operation = beginProgress(title)
+        defer { endProgress(operation.id) }
+        do {
+            try await ArchiveExtractor.extract(archive, to: destination, cancellation: operation.token)
+            return FileOperationOutcome(produced: [destination])
+        } catch {
+            if operation.token.isCancelled || error is CancellationError {
+                return FileOperationOutcome(cancelled: true)
+            }
+            let outcome = FileOperationOutcome(failures: [FileOperationFailure(url: archive, message: error.localizedDescription)])
+            showFailures(outcome.failures)
+            return outcome
+        }
     }
     func moveToTrash(_ items: [URL]) async -> FileOperationOutcome {
         backgroundOperations += 1

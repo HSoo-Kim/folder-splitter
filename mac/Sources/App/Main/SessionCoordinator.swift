@@ -12,6 +12,7 @@ final class SessionCoordinator {
     let views: FolderViewMemoryStore
     let workspaces: WorkspaceStore
     let savedGroups: SavedGroupStore
+    let sftpWorkspace: SftpWorkspace
     let loadWarning: String?
     private(set) var restoredWindows: [WindowSnapshot]
     private var finderFavoritesImported: Bool
@@ -35,6 +36,8 @@ final class SessionCoordinator {
         workspaces = WorkspaceStore(workspaces: state.workspaces)
         savedGroups = SavedGroupStore(groups: state.savedGroups)
         SettingsStore.shared.load(state.settings)
+        sftpWorkspace = SftpWorkspace(sessionURL: url)
+        sftpWorkspace.showDotfiles = SettingsStore.shared.settings.showServerDotfiles
 
         if !finderFavoritesImported {
             seedFavorites()

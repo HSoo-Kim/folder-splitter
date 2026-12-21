@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
     private var pending: [(urls: [URL], reveal: Bool)] = []
     private var indexStarted = false
     private var terminationSignal: DispatchSourceSignal?
+    private var statusItem: NSStatusItem?
 
     var frontController: MainWindowController? {
         (NSApp.keyWindow?.windowController as? MainWindowController)
@@ -96,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
             SettingsStore.shared.load(forced)
         }
         let settings = SettingsStore.shared.settings
-        applyAppearance(settings.appearance)
+        applyAppearance(settings)
 
         let roots = options.indexRoots.isEmpty ? ["/"] : options.indexRoots
         let storeURL = options.indexStore
@@ -106,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         self.search = search
         AppServices.shared = AppServices(search: search, fileOperations: FileOperationCenter(),
                                          favorites: session.favorites, history: session.visits,
-                                         viewMemory: session.views, savedGroups: session.savedGroups)
+                                         viewMemory: session.views, savedGroups: session.savedGroups,
+                                         sftp: session.sftpWorkspace)
         installHooks(search)
+        applyMenuBarStatusItem(enabled: settings.keepRunningInMenuBar)
         NSApp.mainMenu = MainMenu.build()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -159,9 +162,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         UIHooks.showInfo = { InfoWindows.show(for: $0) }
         UIHooks.presentBulkRename = { BulkRenameSheetController.present(for: $0, in: $1) }
         UIHooks.openPreviewWindow = { PreviewWindows.open($0) }
+        UIHooks.presentSftpProfileEditor = { [weak self] profile, window, onSaved in
+            guard let workspace = self?.session.sftpWorkspace else { return }
+            if let onSaved {
+                SftpProfileSheetController.present(editing: profile, workspace: workspace, in: window, onSave: onSaved)
+            } else {
+                SftpProfileSheetController.presentAndSave(editing: profile, workspace: workspace, in: window) { [weak self] saved in
+                    guard let self, let front = self.frontController ?? self.windowControllers.first else { return }
+                    let root = workspace.rootPath(for: saved.alias) ?? (saved.startPath == "." ? "/" : saved.startPath)
+                    if let url = LocationURL.sftpURL(alias: saved.alias, posixPath: root) {
+                        front.open(url, disposition: .newTab(activate: true), from: front.activePane)
+                    }
+                }
+            }
+        }
+        UIHooks.presentSftpTransfer = { [weak self] request, window, completion in
+            let workspace = self?.session.sftpWorkspace
+            SftpTransferSheetController.present(request: request, workspace: workspace, in: window) { [weak self] summary in
+                completion?(summary)
+                guard let self, summary.transferredCount > 0 || summary.createdDestinationFolder else { return }
+                self.refreshWindowsAfterRemoteChange(alias: request.destinationAlias, directory: request.destinationDirectory)
+            }
+        }
+        UIHooks.openSftpTextEditor = { [weak self] alias, posixPath in
+            guard let self else { return }
+            let workspace = self.session.sftpWorkspace
+            _ = SftpTextEditorWindowController.open(
+                alias: alias,
+                posixPath: posixPath,
+                workspace: workspace,
+                parentWindow: self.frontController?.window,
+                onPublished: { [weak self] publishedAlias, parentPath in
+                    self?.refreshWindowsAfterRemoteChange(alias: publishedAlias, directory: parentPath)
+                }
+            )
+        }
+        UIHooks.openSftpLocalAutoSave = { [weak self] alias, posixPath in
+            guard let self else { return }
+            _ = SftpSyncCoordinator.shared.open(
+                alias: alias,
+                posixPath: posixPath,
+                workspace: self.session.sftpWorkspace,
+                parentWindow: self.frontController?.window
+            )
+        }
+        SftpSyncCoordinator.shared.onPublished = { [weak self] alias, parentPath in
+            self?.refreshWindowsAfterRemoteChange(alias: alias, directory: parentPath)
+        }
+        UIHooks.presentExtractDialog = { archive, window, completion in
+            ExtractSheetController.present(archive: archive, in: window, completion: completion)
+        }
+        UIHooks.presentCustomColors = { window in
+            CustomColorsSheetController.present(in: window)
+        }
+        UIHooks.presentRestoreFavorites = { window in
+            RestoreFavoritesSheetController.present(in: window)
+        }
         SettingsHooks.rebuildSearchIndex = { [weak search] in search?.rebuild() }
         SettingsHooks.searchDeniedPaths = { [weak search] in search?.deniedPaths ?? [] }
         SettingsHooks.searchDefaultExclusions = PathSearchService.defaultExclusions
+    }
+
+    private func refreshWindowsAfterRemoteChange(alias: String?, directory: String) {
+        for controller in windowControllers {
+            for pane in controller.allPanes {
+                if let alias {
+                    if let browser = pane.currentSftpBrowser,
+                       browser.location.alias.caseInsensitiveCompare(alias) == .orderedSame,
+                       browser.location.path == directory {
+                        browser.reload()
+                    }
+                } else if let folder = pane.currentFolder,
+                          folder.isFileURL,
+                          folder.standardizedFileURL.path == URL(fileURLWithPath: directory).standardizedFileURL.path {
+                    pane.currentList?.reloadPreservingState()
+                }
+            }
+        }
     }
 
     func startIndexIfEnabled() {
@@ -170,26 +247,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         search?.start()
     }
 
-    private func applyAppearance(_ mode: AppearanceMode) {
-        switch mode {
-        case .system: NSApp.appearance = nil
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+    private func applyAppearance(_ settings: AppSettings) {
+        if settings.themeID == ThemeCatalog.systemID {
+            switch settings.appearance {
+            case .system: NSApp.appearance = nil
+            case .light: NSApp.appearance = NSAppearance(named: .aqua)
+            case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+            }
+        } else {
+            let palette = ThemeCatalog.palette(
+                for: settings.themeID,
+                customAccentHex: settings.customAccentHex,
+                customBackgroundHex: settings.customBackgroundHex,
+                systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            )
+            NSApp.appearance = NSAppearance(named: palette.isDark ? .darkAqua : .aqua)
         }
+    }
+
+    private func applyMenuBarStatusItem(enabled: Bool) {
+        guard options.qaOutput == nil else { return }
+        if enabled {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+                item.button?.image = NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: "Folder Splitter")
+                item.button?.toolTip = "Folder Splitter"
+                statusItem = item
+            }
+            rebuildStatusItemMenu()
+        } else if let existing = statusItem {
+            NSStatusBar.system.removeStatusItem(existing)
+            statusItem = nil
+        }
+    }
+
+    private func rebuildStatusItemMenu() {
+        guard let statusItem else { return }
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem(title: tr("Show Folder Splitter", "Folder Splitter 보기", "显示 Folder Splitter", "Folder Splitter を表示")) { [weak self] in
+            self?.showFromMenuBar()
+        })
+        menu.addItem(ClosureMenuItem(title: uiText("New window")) { [weak self] in
+            self?.newWindow(nil)
+            NSApp.bringForward()
+        })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem(title: tr("Quit Folder Splitter", "Folder Splitter 종료", "退出 Folder Splitter", "Folder Splitter を終了")) {
+            NSApp.terminate(nil)
+        })
+        statusItem.menu = menu
+    }
+
+    private func showFromMenuBar() {
+        NSApp.unhide(nil)
+        NSApp.bringForward()
+        if windowControllers.isEmpty { reopenLastWindow() }
+        else { frontController?.window?.makeKeyAndOrderFront(nil) }
     }
 
     @objc private func settingsChanged(_ note: Notification) {
         let settings = SettingsStore.shared.settings
         guard let old = note.userInfo?["old"] as? AppSettings else { return }
-        if old.appearance != settings.appearance { applyAppearance(settings.appearance) }
+        if old.appearance != settings.appearance
+            || old.themeID != settings.themeID
+            || old.customBackgroundHex != settings.customBackgroundHex
+            || old.customAccentHex != settings.customAccentHex {
+            applyAppearance(settings)
+        }
         if old.language != settings.language {
-            // Same mechanism as System Settings ▸ Language ▸ Applications: system-provided
-            // strings (kinds, folder names) follow it after the restart Settings offers.
             if let code = settings.language.appleLanguageCode {
                 UserDefaults.standard.set([code], forKey: "AppleLanguages")
             } else {
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")
             }
+            NSApp.mainMenu = MainMenu.build()
+            rebuildStatusItemMenu()
+        }
+        if old.showServerDotfiles != settings.showServerDotfiles {
+            session.sftpWorkspace.showDotfiles = settings.showServerDotfiles
+        }
+        if old.keepRunningInMenuBar != settings.keepRunningInMenuBar {
+            applyMenuBarStatusItem(enabled: settings.keepRunningInMenuBar)
         }
         if old.globalHotKey != settings.globalHotKey {
             GlobalHotKey.shared.apply(settings.globalHotKey) { [weak self] in self?.toggleFromHotKey() }
@@ -208,14 +346,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard AppServices.shared?.fileOperations.hasRunningOperations == true else { return .terminateNow }
+        if SftpSyncCoordinator.shared.hasActiveSessions {
+            _ = SftpSyncCoordinator.shared.revealActiveSessionForQuitGuard()
+            return .terminateCancel
+        }
+        let runningLocal = AppServices.shared?.fileOperations.hasRunningOperations == true
+        let runningSftp = AppServices.shared?.sftp?.hasActiveTransfers == true
+        guard runningLocal || runningSftp else { return .terminateNow }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("A copy is still in progress", "복사가 아직 진행 중입니다")
+        alert.messageText = tr("A transfer is still in progress", "전송이 아직 진행 중입니다",
+                               "传输仍在进行中", "転送がまだ進行中です")
         alert.informativeText = tr("Quitting now will stop file operations. Files being copied or moved may be incomplete.",
-                                   "지금 종료하면 파일 작업이 중단됩니다. 복사하거나 이동 중인 파일이 완전하지 않을 수 있습니다.")
-        alert.addButton(withTitle: tr("Don’t Quit", "종료하지 않음"))
-        let quit = alert.addButton(withTitle: tr("Stop and Quit", "중단하고 종료"))
+                                   "지금 종료하면 파일 작업이 중단됩니다. 복사하거나 이동 중인 파일이 완전하지 않을 수 있습니다.",
+                                   "现在退出将停止文件操作。正在复制或移动的文件可能不完整。",
+                                   "今終了するとファイル操作が中断されます。コピーまたは移動中のファイルが不完全になる可能性があります。")
+        alert.addButton(withTitle: tr("Don’t Quit", "종료하지 않음", "不退出", "終了しない"))
+        let quit = alert.addButton(withTitle: tr("Stop and Quit", "중단하고 종료", "停止并退出", "中止して終了"))
         quit.keyEquivalent = ""
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
@@ -227,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        session?.sftpWorkspace.dispose()
         session?.saveNow()
         search?.stop(savingWithin: 2)
     }
@@ -271,9 +419,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
 
     /// A tab torn off its window (or moved with "Move to New Window").
     func openWindow(with tab: TabState, at screenPoint: NSPoint? = nil) {
+        openWindow(with: [tab], group: nil, at: screenPoint)
+    }
+
+    /// One or more tabs (optionally as a tab group) opened in a new window.
+    func openWindow(with tabs: [TabState], group: TabGroupSnapshot? = nil, at screenPoint: NSPoint? = nil) {
+        guard !tabs.isEmpty else { return }
         let paneID = UUID()
+        let groups = group.map { [$0] } ?? []
         let snapshot = WindowSnapshot(frame: nil, layout: .pane(paneID),
-                                      panes: [PaneSnapshot(id: paneID, tabs: [tab.snapshot], selectedTab: 0)],
+                                      panes: [PaneSnapshot(id: paneID, tabs: tabs.map(\.snapshot),
+                                                           selectedTab: 0, tabGroups: groups)],
                                       activePane: paneID, isFullScreen: false)
         let controller = MainWindowController(snapshot: snapshot)
         if let screenPoint, let window = controller.window {

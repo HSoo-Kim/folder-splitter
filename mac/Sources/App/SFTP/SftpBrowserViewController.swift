@@ -178,7 +178,7 @@ final class SftpBrowserViewController: NSViewController,
     private var loadGeneration = 0
     private var loadTask: Task<Void, Never>?
     private var pendingOperationTask: Task<Void, Never>?
-    private var isPendingOperation = false
+    private(set) var isPendingOperation = false
     private var updatingSelection = false
 
     // Type-ahead state

@@ -8,44 +8,97 @@ protocol PaneLayoutViewDelegate: AnyObject {
     /// Whether a tab may be dropped on `pane` in `zone` (edges need room for another pane).
     func paneLayoutView(_ view: PaneLayoutView, canAccept payload: TabDragPayload, on pane: UUID, zone: DockZone) -> Bool
     func paneLayoutView(_ view: PaneLayoutView, accept payload: TabDragPayload, on pane: UUID, zone: DockZone) -> Bool
+    func paneLayoutView(_ view: PaneLayoutView, canAcceptGroup payload: TabGroupDragPayload, on pane: UUID, zone: DockZone) -> Bool
+    func paneLayoutView(_ view: PaneLayoutView, acceptGroup payload: TabGroupDragPayload, on pane: UUID, zone: DockZone) -> Bool
 }
 
-/// Lays out up to four panes from a `PaneLayoutTree`. Panes enter by growing out of the edge they
-/// split from and leave the same way; dividers track the pointer 1:1 and rubber-band at limits.
+extension PaneLayoutViewDelegate {
+    func paneLayoutView(_ view: PaneLayoutView, canAcceptGroup payload: TabGroupDragPayload, on pane: UUID, zone: DockZone) -> Bool { false }
+    func paneLayoutView(_ view: PaneLayoutView, acceptGroup payload: TabGroupDragPayload, on pane: UUID, zone: DockZone) -> Bool { false }
+}
+
+/// Lays out up to four rounded pane cards from a `PaneLayoutTree` over a themed `Palette.canvas`
+/// surface, with 6pt split gaps, 2pt active pane border, double-click divider equalize, and
+/// tab/tab-group dock overlays matching Windows `TabDockOverlay.cs`.
 @MainActor
 final class PaneLayoutView: NSView {
     weak var delegate: PaneLayoutViewDelegate?
     private(set) var tree: PaneLayoutTree?
-    /// Clipping containers, one per visible pane; the pane's own view sits inside at full size.
-    private var containers: [UUID: NSView] = [:]
+    private(set) var activePaneID: UUID?
+    /// Rounded card containers, one per visible pane; the pane's own view sits inside at full size.
+    private var containers: [UUID: PaneContainer] = [:]
     private var dividers: [DividerView] = []
     private let overlay = DockOverlayView(frame: .zero)
     private var overlayPane: UUID?
     private var dragRatioOverride: (path: [Int], ratio: Double)?
+    private var settingsObserver: NSObjectProtocol?
 
     static let minimumPaneSize = NSSize(width: 220, height: 140)
+    static let cardGap: CGFloat = 6
+    static let cardInset: CGFloat = 6
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        registerForDraggedTypes([.folderSplitterTab])
+        registerForDraggedTypes([.folderSplitterTab, .folderSplitterTabGroup])
         overlay.isHidden = true
         addSubview(overlay)
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .settingsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshTheme() }
+        }
+        refreshTheme()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    deinit {
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
+
     override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.canvas.setFill()
+        bounds.intersection(dirtyRect).fill()
+    }
+
+    func setActivePane(_ id: UUID?) {
+        activePaneID = id
+        let multiPane = (tree?.panes.count ?? 1) > 1
+        for (paneID, container) in containers {
+            container.isActiveCard = multiPane && paneID == id
+        }
+    }
+
+    func refreshTheme() {
+        let multiPane = (tree?.panes.count ?? 1) > 1
+        for (paneID, container) in containers {
+            container.isActiveCard = multiPane && paneID == activePaneID
+            container.applyTheme()
+        }
+        for divider in dividers { divider.needsDisplay = true }
+        needsDisplay = true
+    }
 
     // MARK: Applying a tree
 
     func apply(_ newTree: PaneLayoutTree, animated: Bool) {
         let oldTree = tree
-        let oldFrames = oldTree.map { frames(for: $0, in: bounds) } ?? [:]
+        let contentBounds = cardArea(in: bounds)
+        let oldFrames = oldTree.map { frames(for: $0, in: contentBounds) } ?? [:]
         tree = newTree
-        let newFrames = frames(for: newTree, in: bounds)
+        let newFrames = frames(for: newTree, in: contentBounds)
         let newPanes = Set(newTree.panes)
         let animate = animated && window != nil && !bounds.isEmpty
+        let multiPane = newTree.panes.count > 1
 
         // Panes leaving: collapse toward their far edge and fade, then remove.
         for (id, container) in containers where !newPanes.contains(id) {
@@ -69,7 +122,7 @@ final class PaneLayoutView: NSView {
                 content.removeFromSuperview()
                 content.translatesAutoresizingMaskIntoConstraints = true
                 content.autoresizingMask = []
-                container.addSubview(content)
+                container.setContentView(content)
             }
             containers[id] = container
             addSubview(container, positioned: .below, relativeTo: dividers.first)
@@ -79,6 +132,11 @@ final class PaneLayoutView: NSView {
             } else {
                 container.frame = newFrames[id] ?? .zero
             }
+        }
+
+        for (id, container) in containers {
+            container.isActiveCard = multiPane && id == activePaneID
+            container.applyTheme()
         }
 
         rebuildDividers()
@@ -102,19 +160,23 @@ final class PaneLayoutView: NSView {
     /// Re-parents the pane's view (after a pane controller rebuilt it).
     func reloadContent(for pane: UUID) {
         guard let container = containers[pane], let delegate else { return }
-        container.subviews.forEach { $0.removeFromSuperview() }
         let content = delegate.paneLayoutView(self, viewFor: pane)
         content.translatesAutoresizingMaskIntoConstraints = true
-        container.addSubview(content)
-        content.frame = container.bounds
+        container.setContentView(content)
     }
 
     func frame(of pane: UUID) -> NSRect? { containers[pane]?.frame }
 
+    private func cardArea(in rect: NSRect) -> NSRect {
+        let inset = Self.cardInset
+        guard rect.width > inset * 2 + 40, rect.height > inset * 2 + 40 else { return rect }
+        return rect.insetBy(dx: inset, dy: inset)
+    }
+
     override func layout() {
         super.layout()
         guard let tree else { return }
-        let target = frames(for: tree, in: bounds)
+        let target = frames(for: tree, in: cardArea(in: bounds))
         for (id, frame) in target { containers[id]?.frame = frame }
         layoutContents(target)
         layoutDividers(for: tree)
@@ -122,9 +184,8 @@ final class PaneLayoutView: NSView {
     }
 
     private func layoutContents(_ frames: [UUID: NSRect]) {
-        for (id, frame) in frames {
-            guard let content = containers[id]?.subviews.first else { continue }
-            content.frame = NSRect(origin: .zero, size: frame.size)
+        for (id, _) in frames {
+            containers[id]?.layoutContent()
         }
     }
 
@@ -150,7 +211,7 @@ final class PaneLayoutView: NSView {
     }
 
     private static func divide(_ rect: NSRect, vertical: Bool, ratio: Double) -> (NSRect, NSRect) {
-        let gap = Metrics.paneGap
+        let gap = Self.cardGap
         if vertical {
             let firstWidth = ((rect.width - gap) * ratio).rounded()
             return (NSRect(x: rect.minX, y: rect.minY, width: firstWidth, height: rect.height),
@@ -193,7 +254,7 @@ final class PaneLayoutView: NSView {
         dividers.forEach { $0.removeFromSuperview() }
         dividers = []
         guard let tree else { return }
-        walk(tree, rect: bounds, path: []) { node, _, path in
+        walk(tree, rect: cardArea(in: bounds), path: []) { node, _, path in
             guard case .split(let vertical, _, _, _) = node else { return }
             let divider = DividerView(path: path, vertical: vertical)
             divider.owner = self
@@ -204,18 +265,17 @@ final class PaneLayoutView: NSView {
 
     private func layoutDividers(for tree: PaneLayoutTree) {
         var rects: [[Int]: NSRect] = [:]
-        walk(tree, rect: bounds, path: []) { node, rect, path in
+        walk(tree, rect: cardArea(in: bounds), path: []) { node, rect, path in
             guard case .split(let vertical, let storedRatio, _, _) = node else { return }
             let ratio = dragRatioOverride.flatMap { $0.path == path ? $0.ratio : nil } ?? storedRatio
             let (a, _) = Self.divide(rect, vertical: vertical, ratio: ratio)
             rects[path] = vertical
-                ? NSRect(x: a.maxX, y: rect.minY, width: Metrics.paneGap, height: rect.height)
-                : NSRect(x: rect.minX, y: a.maxY, width: rect.width, height: Metrics.paneGap)
+                ? NSRect(x: a.maxX, y: rect.minY, width: Self.cardGap, height: rect.height)
+                : NSRect(x: rect.minX, y: a.maxY, width: rect.width, height: Self.cardGap)
         }
         for divider in dividers {
             guard let line = rects[divider.path] else { continue }
-            // A wider invisible grab area around the 1-pt line.
-            divider.frame = divider.vertical ? line.insetBy(dx: -3, dy: 0) : line.insetBy(dx: 0, dy: -3)
+            divider.frame = divider.vertical ? line.insetBy(dx: -1, dy: 0) : line.insetBy(dx: 0, dy: -1)
         }
     }
 
@@ -223,7 +283,7 @@ final class PaneLayoutView: NSView {
     fileprivate func splitInfo(at path: [Int]) -> (rect: NSRect, vertical: Bool, ratio: Double)? {
         guard let tree else { return nil }
         var found: (NSRect, Bool, Double)?
-        walk(tree, rect: bounds, path: []) { node, rect, nodePath in
+        walk(tree, rect: cardArea(in: bounds), path: []) { node, rect, nodePath in
             if nodePath == path, case .split(let vertical, let ratio, _, _) = node { found = (rect, vertical, ratio) }
         }
         return found
@@ -250,7 +310,12 @@ final class PaneLayoutView: NSView {
         return low <= high ? low...high : 0.5...0.5
     }
 
-    // MARK: Tab drops (dock overlay)
+    // MARK: Tab & Tab Group drops (dock overlay)
+
+    private enum DockDropItem {
+        case tab(TabDragPayload)
+        case group(TabGroupDragPayload)
+    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
@@ -259,8 +324,13 @@ final class PaneLayoutView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { hideOverlay() }
-        guard let (payload, pane, zone) = dropTarget(sender) else { return false }
-        return delegate?.paneLayoutView(self, accept: payload, on: pane, zone: zone) ?? false
+        guard let (item, pane, zone) = dropTarget(sender) else { return false }
+        switch item {
+        case .tab(let payload):
+            return delegate?.paneLayoutView(self, accept: payload, on: pane, zone: zone) ?? false
+        case .group(let payload):
+            return delegate?.paneLayoutView(self, acceptGroup: payload, on: pane, zone: zone) ?? false
+        }
     }
 
     private func updateDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -280,49 +350,117 @@ final class PaneLayoutView: NSView {
         guard overlayPane != nil else { return }
         overlay.hide(animated: true)
         overlayPane = nil
-        // Take the overlay out of hit-testing once its fade has finished.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.overlayPane == nil else { return }
             self.overlay.isHidden = true
         }
     }
 
-    private func dropTarget(_ sender: NSDraggingInfo) -> (TabDragPayload, UUID, DockZone)? {
-        guard let data = sender.draggingPasteboard.data(forType: .folderSplitterTab),
-              let payload = try? JSONDecoder().decode(TabDragPayload.self, from: data) else { return nil }
+    private func dropTarget(_ sender: NSDraggingInfo) -> (DockDropItem, UUID, DockZone)? {
+        let pb = sender.draggingPasteboard
+        let item: DockDropItem
+        if let data = pb.data(forType: .folderSplitterTabGroup),
+           let payload = try? JSONDecoder().decode(TabGroupDragPayload.self, from: data) {
+            item = .group(payload)
+        } else if let data = pb.data(forType: .folderSplitterTab),
+                  let payload = try? JSONDecoder().decode(TabDragPayload.self, from: data) {
+            item = .tab(payload)
+        } else {
+            return nil
+        }
         let point = convert(sender.draggingLocation, from: nil)
         guard let (pane, frame) = containers.first(where: { $0.value.frame.contains(point) }).map({ ($0.key, $0.value.frame) })
         else { return nil }
         overlay.frame = frame
         var zone = overlay.zone(at: overlay.convert(point, from: self))
-        if delegate?.paneLayoutView(self, canAccept: payload, on: pane, zone: zone) != true {
-            zone = .center
-            guard delegate?.paneLayoutView(self, canAccept: payload, on: pane, zone: zone) == true else { return nil }
+        func allowed(_ z: DockZone) -> Bool {
+            switch item {
+            case .tab(let payload):
+                return delegate?.paneLayoutView(self, canAccept: payload, on: pane, zone: z) == true
+            case .group(let payload):
+                return delegate?.paneLayoutView(self, canAcceptGroup: payload, on: pane, zone: z) == true
+            }
         }
-        return (payload, pane, zone)
+        if !allowed(zone) {
+            zone = .center
+            guard allowed(zone) else { return nil }
+        }
+        return (item, pane, zone)
     }
 }
 
-/// Clips its pane while it grows or shrinks.
+/// Rounded card container for one pane (`CornerRadius = 8`, 2px active highlight border on
+/// multi-pane layouts, subtle shadow on `Palette.canvas`).
+@MainActor
 private final class PaneContainer: NSView {
+    private let clipView = NSView()
+    var isActiveCard = false { didSet { if isActiveCard != oldValue { applyTheme() } } }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.masksToBounds = true
+        layer?.cornerRadius = Metrics.mediumRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+        layer?.shadowOpacity = 0.08
+        layer?.shadowRadius = 4
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
+
+        clipView.wantsLayer = true
+        clipView.layer?.cornerRadius = Metrics.mediumRadius
+        clipView.layer?.cornerCurve = .continuous
+        clipView.layer?.masksToBounds = true
+        addSubview(clipView)
+        applyTheme()
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     override var isFlipped: Bool { true }
+
+    func setContentView(_ view: NSView) {
+        clipView.subviews.forEach { $0.removeFromSuperview() }
+        clipView.addSubview(view)
+        layoutContent()
+    }
+
+    func layoutContent() {
+        let inset: CGFloat = isActiveCard ? 2 : 1
+        let inner = bounds.insetBy(dx: inset, dy: inset)
+        clipView.frame = inner.width > 0 && inner.height > 0 ? inner : bounds
+        clipView.layer?.cornerRadius = max(0, Metrics.mediumRadius - inset)
+        clipView.subviews.first?.frame = clipView.bounds
+    }
+
+    override func layout() {
+        super.layout()
+        layoutContent()
+    }
+
+    func applyTheme() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let activeColor = Palette.paneHighlight(SettingsStore.shared.settings.paneHighlight)
+            layer?.backgroundColor = Palette.surface.cgColor
+            layer?.borderColor = (isActiveCard ? activeColor : Palette.border).cgColor
+            layer?.borderWidth = isActiveCard ? 2 : 1
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = Palette.current.isDark ? 0.24 : 0.08
+        }
+        layoutContent()
+    }
 }
 
-/// A 1-pt separator with a 7-pt grab area. Drag tracks 1:1 from the grab offset, resists past
-/// the minimum pane size, and springs back to the limit on release. Double-click evens the split.
+/// A 6-pt themed split divider between pane cards. Drag tracks 1:1 from the grab offset, resists
+/// past the minimum pane size, and springs back on release. Double-click evens the split.
+@MainActor
 private final class DividerView: NSView {
     let path: [Int]
     let vertical: Bool
     weak var owner: PaneLayoutView?
     private var grabOffset: CGFloat = 0
     private var liveRatio: Double = 0.5
-    private var pressed = false { didSet { needsDisplay = true } }
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
 
     init(path: [Int], vertical: Bool) {
         self.path = path
@@ -330,17 +468,30 @@ private final class DividerView: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
-        setAccessibilityLabel(tr("Pane divider", "영역 구분선"))
+        setAccessibilityLabel(tr("Pane divider", "영역 구분선", "窗格分隔线", "ペイン区切り線"))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
     override func draw(_ dirtyRect: NSRect) {
-        let line = vertical
-            ? NSRect(x: bounds.midX - Metrics.paneGap / 2, y: 0, width: Metrics.paneGap, height: bounds.height)
-            : NSRect(x: 0, y: bounds.midY - Metrics.paneGap / 2, width: bounds.width, height: Metrics.paneGap)
-        (pressed ? NSColor.controlAccentColor : Palette.separator).setFill()
-        line.fill()
+        guard pressed || hovered else { return }
+        let thickness: CGFloat = pressed ? 3 : 2
+        let pill = vertical
+            ? NSRect(x: bounds.midX - thickness / 2, y: bounds.minY + 12, width: thickness, height: max(0, bounds.height - 24))
+            : NSRect(x: bounds.minX + 12, y: bounds.midY - thickness / 2, width: max(0, bounds.width - 24), height: thickness)
+        (pressed ? Palette.accent : Palette.muted.withAlphaComponent(0.5)).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: thickness / 2, yRadius: thickness / 2).fill()
     }
 
     /// Dividers drag even in a background window, like other split views.
@@ -366,7 +517,7 @@ private final class DividerView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let owner, let info = owner.splitInfo(at: path) else { return }
         let point = owner.convert(event.locationInWindow, from: nil)
-        let length = (vertical ? info.rect.width : info.rect.height) - Metrics.paneGap
+        let length = (vertical ? info.rect.width : info.rect.height) - PaneLayoutView.cardGap
         guard length > 0 else { return }
         let position = (vertical ? point.x - info.rect.minX : point.y - info.rect.minY) - grabOffset
         let raw = Double(position / length)

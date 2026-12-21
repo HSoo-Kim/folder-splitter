@@ -40,7 +40,95 @@ struct ReleaseInfo: Equatable, Sendable {
     let pageURL: URL
     let packageURL: URL?
     let packageSHA256: String?
+    let summaryBullets: [String: [String]]
+
+    init(version: AppVersion, tag: String, pageURL: URL, packageURL: URL?, packageSHA256: String?,
+         summaryBullets: [String: [String]] = [:]) {
+        self.version = version
+        self.tag = tag
+        self.pageURL = pageURL
+        self.packageURL = packageURL
+        self.packageSHA256 = packageSHA256
+        self.summaryBullets = summaryBullets
+    }
+
     var isInstallable: Bool { packageURL != nil && packageSHA256 != nil }
+
+    func bullets(for language: AppLanguage) -> [String] {
+        UpdateSummary.bullets(from: summaryBullets, for: language)
+    }
+}
+
+/// Exact 1:1 port of Windows `UpdateSummary.cs`: parses localized release bullets embedded in
+/// `<!-- foldersplitter-update-summary\n{ "en": [...], "ko": [...], "zh-CN": [...], "ja": [...] }\n-->`.
+enum UpdateSummary {
+    static let maxCommentLength = 4096
+    static let maxBulletLength = 120
+    private static let marker = "<!-- foldersplitter-update-summary"
+    private static let allowedLocales: Set<String> = ["ko", "en", "zh-CN", "ja"]
+
+    static func parse(_ body: String?) -> [String: [String]] {
+        guard let body, !body.isEmpty,
+              let startRange = body.range(of: marker) else { return [:] }
+        // Reject duplicate marker blocks.
+        if body[startRange.upperBound...].range(of: marker) != nil { return [:] }
+
+        var jsonStart = startRange.upperBound
+        if jsonStart < body.endIndex, body[jsonStart] == "\r" {
+            jsonStart = body.index(after: jsonStart)
+        }
+        guard jsonStart < body.endIndex, body[jsonStart] == "\n" else { return [:] }
+        jsonStart = body.index(after: jsonStart)
+
+        let prefixChars = body.distance(from: startRange.lowerBound, to: jsonStart)
+        let remainingLimit = maxCommentLength - prefixChars
+        guard remainingLimit > 0 else { return [:] }
+        let searchEnd = body.index(jsonStart, offsetBy: min(body.distance(from: jsonStart, to: body.endIndex), remainingLimit))
+        guard let endRange = body[jsonStart..<searchEnd].range(of: "-->"),
+              endRange.lowerBound > jsonStart,
+              body[body.index(before: endRange.lowerBound)] == "\n",
+              body.distance(from: startRange.lowerBound, to: endRange.upperBound) <= maxCommentLength else {
+            return [:]
+        }
+
+        let jsonSlice = String(body[jsonStart..<endRange.lowerBound])
+        guard let jsonData = jsonSlice.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            return [:]
+        }
+
+        var result: [String: [String]] = [:]
+        for (locale, value) in raw {
+            guard allowedLocales.contains(locale),
+                  let array = value as? [Any],
+                  array.count <= 3 else { return [:] }
+            var bullets: [String] = []
+            for element in array {
+                guard let text = element as? String else { return [:] }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, text.count <= maxBulletLength else { return [:] }
+                let hasForbidden = text.unicodeScalars.contains { scalar in
+                    let v = scalar.value
+                    return v < 0x20 || (v >= 0x7F && v <= 0x9F) || v == 0x2028 || v == 0x2029
+                }
+                if hasForbidden { return [:] }
+                bullets.append(trimmed)
+            }
+            result[locale] = bullets
+        }
+        return result
+    }
+
+    static func bullets(from summaries: [String: [String]], for language: AppLanguage) -> [String] {
+        let key: String
+        switch language {
+        case .korean: key = "ko"
+        case .chineseSimplified: key = "zh-CN"
+        case .japanese: key = "ja"
+        case .english, .system: key = "en"
+        }
+        return summaries[key] ?? []
+    }
 }
 
 enum UpdateFeed {
@@ -67,7 +155,9 @@ enum UpdateFeed {
                 guard value.hasPrefix("sha256:"), validSHA256(String(value.dropFirst(7))) else { return nil }
                 return String(value.dropFirst(7)).lowercased()
             }
-            let release = ReleaseInfo(version: version, tag: tag, pageURL: page, packageURL: package, packageSHA256: hash)
+            let bullets = UpdateSummary.parse(entry["body"] as? String)
+            let release = ReleaseInfo(version: version, tag: tag, pageURL: page, packageURL: package,
+                                      packageSHA256: hash, summaryBullets: bullets)
             if newest == nil || version > newest!.version { newest = release }
         }
         return newest

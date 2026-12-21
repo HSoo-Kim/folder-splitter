@@ -504,6 +504,13 @@ protocol SftpProfileProviding: AnyObject {
     func remove(alias: String) throws
 }
 
+enum SftpWorkingCopyUploadResult: Equatable, Sendable {
+    case unchanged
+    case empty
+    case busy
+    case saved(SftpVersionStamp)
+}
+
 @MainActor
 protocol SftpWorkspaceProviding: SftpProfileProviding {
     var showDotfiles: Bool { get set }
@@ -547,6 +554,14 @@ protocol SftpWorkspaceProviding: SftpProfileProviding {
         path: String,
         progress: @escaping @Sendable (Int) -> Void
     ) async throws -> (localURL: URL, stamp: SftpVersionStamp)
+    func uploadWorkingCopy(
+        alias: String,
+        path: String,
+        localFileURL: URL,
+        expectedBaseline: SftpVersionStamp,
+        allowEmpty: Bool,
+        progress: @escaping @Sendable (_ verifying: Bool, _ percent: Int) -> Void
+    ) async throws -> SftpWorkingCopyUploadResult
 
     func catalogStatus(for alias: String) -> SftpCatalogStatus
     func refreshCatalog(alias: String)
@@ -560,5 +575,23 @@ protocol SftpWorkspaceProviding: SftpProfileProviding {
 extension SftpWorkspaceProviding {
     func serverBadgeColor(for alias: String) -> RGBColor {
         ServerBadgePalette.color(for: alias)
+    }
+
+    func uploadWorkingCopy(
+        alias: String,
+        path: String,
+        localFileURL: URL,
+        expectedBaseline: SftpVersionStamp,
+        allowEmpty: Bool,
+        progress: @escaping @Sendable (_ verifying: Bool, _ percent: Int) -> Void
+    ) async throws -> SftpWorkingCopyUploadResult {
+        let data = try await Task.detached(priority: .userInitiated) {
+            try Data(contentsOf: localFileURL)
+        }.value
+        if data.isEmpty && !allowEmpty { return .empty }
+        progress(false, 0)
+        let stamp = try await writeTextFile(alias: alias, path: path, data: data, expectedBaseline: expectedBaseline)
+        progress(true, 100)
+        return .saved(stamp)
     }
 }

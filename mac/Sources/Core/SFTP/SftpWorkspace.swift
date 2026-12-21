@@ -439,6 +439,50 @@ final class SftpWorkspace: SftpWorkspaceProviding {
         return (copy.fileURL, stamp)
     }
 
+    func uploadWorkingCopy(
+        alias: String,
+        path: String,
+        localFileURL: URL,
+        expectedBaseline: SftpVersionStamp,
+        allowEmpty: Bool,
+        progress: @escaping @Sendable (_ verifying: Bool, _ percent: Int) -> Void
+    ) async throws -> SftpWorkingCopyUploadResult {
+        let site = try requireConnected(alias: alias)
+        let normalized = try SftpPath.normalize(path)
+        guard let expectedHash = expectedBaseline.sha256Hex else {
+            throw SftpEditConflictError("Missing baseline SHA-256 checksum.")
+        }
+        let baseline = SftpEditVersion(length: expectedBaseline.size, sha256: expectedHash)
+        let workingCopy = SftpWorkingCopy(fileURL: localFileURL, initial: baseline)
+
+        let prepared: (version: SftpEditVersion, snapshotURL: URL?)
+        do {
+            prepared = try await workingCopy.prepare(baseline: baseline)
+        } catch is SftpWorkingCopyError {
+            return .busy
+        }
+
+        guard let snapshotURL = prepared.snapshotURL else {
+            return .unchanged
+        }
+        defer { _ = Darwin.unlink(snapshotURL.path) }
+
+        if prepared.version.length == 0 && !allowEmpty {
+            return .empty
+        }
+
+        let updatedStamp = try await SftpEditStore.saveSnapshot(
+            site: site,
+            path: normalized,
+            original: baseline,
+            snapshotURL: snapshotURL,
+            updated: prepared.version,
+            progress: progress
+        )
+        catalog.checkFolder(site: site, path: SftpPath.parent(normalized), changed: true)
+        return .saved(updatedStamp)
+    }
+
     func registerAutoSave(_ autoSave: SftpAutoSave, for location: SftpPath) {
         activeEditors[location] = autoSave
     }

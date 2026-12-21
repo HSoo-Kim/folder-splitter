@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 
 // Modeless Local App Auto Save window + singleton coordinator matching Windows `SftpSyncWindow.cs`
@@ -524,46 +525,44 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
             }
         }
 
-        // Capture & settle check off main thread (matches SftpWorkingCopy.PrepareCoreAsync 260ms settle).
-        let captured = await Self.captureSettledSnapshot(at: localFileURL)
-        guard !Task.isCancelled else {
-            saveState = .cancelled
-            return
-        }
-        guard let captured else {
-            scheduleWaitingRetry()
-            return
-        }
-
-        if let baselineHashHex, captured.hashHex == baselineHashHex && captured.length == baselineLength {
-            saveState = lastSavedAt.map { .saved(at: $0) } ?? .watching
-            return
-        }
-
-        if captured.length == 0 && !allowEmpty {
-            saveState = .empty
-            return
-        }
-
-        waitingAttempts = 0
-        saveState = .uploading(percent: 0)
-        renderState()
-
+        // Stream-settle, snapshot, upload, and SHA-256 conflict-verify via SftpEditStore
+        // (supports arbitrary binary file sizes without a 4 MB text-only cap).
         do {
-            let updatedStamp = try await workspace.writeTextFile(
+            let outcome = try await workspace.uploadWorkingCopy(
                 alias: location.alias,
                 path: location.path,
-                data: captured.data,
-                expectedBaseline: baselineStamp
+                localFileURL: localFileURL,
+                expectedBaseline: baselineStamp,
+                allowEmpty: allowEmpty,
+                progress: { [weak self] verifying, pct in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.saveState = verifying ? .verifying(percent: pct) : .uploading(percent: pct)
+                        self.renderState()
+                    }
+                }
             )
-            self.baselineStamp = updatedStamp
-            self.baselineHashHex = captured.hashHex
-            self.baselineLength = captured.length
-            self.lastObservedFileStat = await Self.statFile(at: localFileURL)
-            let now = Date()
-            self.lastSavedAt = now
-            self.saveState = .saved(at: now)
-            onPublished(location.alias, SftpPath.parent(location.path))
+            switch outcome {
+            case .busy:
+                scheduleWaitingRetry()
+                return
+            case .unchanged:
+                saveState = lastSavedAt.map { .saved(at: $0) } ?? .watching
+                return
+            case .empty:
+                saveState = .empty
+                return
+            case .saved(let updatedStamp):
+                waitingAttempts = 0
+                self.baselineStamp = updatedStamp
+                self.baselineHashHex = updatedStamp.sha256Hex ?? self.baselineHashHex
+                self.baselineLength = updatedStamp.size
+                self.lastObservedFileStat = await Self.statFile(at: localFileURL)
+                let now = Date()
+                self.lastSavedAt = now
+                self.saveState = .saved(at: now)
+                onPublished(location.alias, SftpPath.parent(location.path))
+            }
         } catch is CancellationError {
             saveState = .cancelled
         } catch {
@@ -826,12 +825,6 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Off-Main-Thread File Helpers
 
-    private struct SettledSnapshot: Sendable {
-        let data: Data
-        let hashHex: String
-        let length: Int64
-    }
-
     private static func statFile(at url: URL) async -> (mtime: Date?, size: Int64)? {
         await Task.detached(priority: .utility) {
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -842,19 +835,18 @@ final class SftpSyncWindowController: NSWindowController, NSWindowDelegate {
 
     private static func hashFile(at url: URL) async -> (hashHex: String, length: Int64)? {
         await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-            return (SftpUIFormat.sha256Hex(of: data), Int64(data.count))
-        }.value
-    }
-
-    private static func captureSettledSnapshot(at url: URL) async -> SettledSnapshot? {
-        await Task.detached(priority: .userInitiated) {
-            guard let first = try? Data(contentsOf: url) else { return nil }
-            let firstHash = SftpUIFormat.sha256Hex(of: first)
-            try? await Task.sleep(nanoseconds: 260_000_000)
-            guard !Task.isCancelled else { return nil }
-            guard let second = try? Data(contentsOf: url), second == first else { return nil }
-            return SettledSnapshot(data: first, hashHex: firstHash, length: Int64(first.count))
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            var hasher = SHA256()
+            var total: Int64 = 0
+            while true {
+                guard let chunk = try? handle.read(upToCount: 256 * 1024) else { return nil }
+                if chunk.isEmpty { break }
+                hasher.update(data: chunk)
+                total += Int64(chunk.count)
+            }
+            let hex = hasher.finalize().map { String(format: "%02X", $0) }.joined()
+            return (hex, total)
         }.value
     }
 

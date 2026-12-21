@@ -101,12 +101,15 @@ final class UpdateController {
             if userInitiated && newer != nil { dismissedVersion = nil }
             post()
             if userInitiated && newer == nil {
-                inform(tr("Folder Splitter is up to date.", "Folder Splitter가 최신 버전입니다."),
-                       tr("Version \(current) is the newest version available.", "버전 \(current)이(가) 사용 가능한 최신 버전입니다."))
+                inform(tr("Folder Splitter is up to date.", "Folder Splitter가 최신 버전입니다.",
+                          "Folder Splitter 已是最新版本。", "Folder Splitter は最新バージョンです。"),
+                       tr("Version \(current) is the newest version available.", "버전 \(current)이(가) 사용 가능한 최신 버전입니다.",
+                          "版本 \(current) 是当前可用的最新版本。", "バージョン \(current) が利用可能な最新バージョンです。"))
             }
         } catch {
             if userInitiated {
-                inform(tr("Couldn’t check for updates.", "업데이트를 확인할 수 없습니다."), error.localizedDescription)
+                inform(tr("Couldn’t check for updates.", "업데이트를 확인할 수 없습니다.",
+                          "无法检查更新。", "アップデートを確認できませんでした。"), error.localizedDescription)
             }
         }
     }
@@ -121,12 +124,19 @@ final class UpdateController {
     /// release page so the user can download it.
     func install() async {
         guard let release = available, phase == .idle else { return }
-        guard AppServices.shared?.fileOperations.hasRunningOperations != true else {
-            inform(tr("Wait for file operations to finish before updating.",
-                      "파일 작업이 완료된 다음 업데이트하십시오."), "")
+        if SftpSyncCoordinator.shared.hasActiveSessions {
+            _ = SftpSyncCoordinator.shared.revealActiveSessionForQuitGuard()
             return
         }
-        guard canInstallAvailable else {
+        guard AppServices.shared?.fileOperations.hasRunningOperations != true,
+              AppServices.shared?.sftp?.hasActiveTransfers != true else {
+            inform(tr("Wait for file operations to finish before updating.",
+                      "파일 작업이 완료된 다음 업데이트하십시오.",
+                      "请等待文件操作完成后再更新。",
+                      "ファイル操作が完了してからアップデートしてください。"), "")
+            return
+        }
+        guard SettingsStore.shared.settings.autoInstallUpdates && canInstallAvailable else {
             NSWorkspace.shared.open(release.pageURL)
             dismissedVersion = release.version
             post()
@@ -149,12 +159,15 @@ final class UpdateController {
             post()
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = tr("The update couldn’t be installed.", "업데이트를 설치할 수 없습니다.")
+            alert.messageText = tr("The update couldn’t be installed.", "업데이트를 설치할 수 없습니다.",
+                                   "无法安装更新。", "アップデートをインストールできませんでした。")
             alert.informativeText = error.localizedDescription + "\n\n"
                 + tr("Folder Splitter wasn’t changed. You can download the new version from the release page.",
-                     "Folder Splitter는 변경되지 않았습니다. 릴리스 페이지에서 새로운 버전을 다운로드할 수 있습니다.")
-            alert.addButton(withTitle: tr("Open Release Page", "릴리스 페이지 열기"))
-            alert.addButton(withTitle: tr("Cancel", "취소"))
+                     "Folder Splitter는 변경되지 않았습니다. 릴리스 페이지에서 새로운 버전을 다운로드할 수 있습니다.",
+                     "Folder Splitter 未做更改。您可以从发布页面下载新版本。",
+                     "Folder Splitter は変更されていません。リリースページから新しいバージョンをダウンロードできます。")
+            alert.addButton(withTitle: tr("Open Release Page", "릴리스 페이지 열기", "打开发布页面", "リリースページを開く"))
+            alert.addButton(withTitle: uiText("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(release.pageURL) }
             return
         }

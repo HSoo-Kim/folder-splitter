@@ -370,4 +370,33 @@ struct UpdateTests {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box.applications.path) }
         #expect(!UpdateInstaller.canInstall(release, replacing: box.bundle))
     }
+
+    @Test func updateSummaryParsesFourLanguageBulletsAndEnforcesGuards() {
+        let body = """
+        Release notes
+        <!-- foldersplitter-update-summary
+        {
+          "ko": ["SFTP 지원", "테마 15종", "탭 그룹", "네 번째 무시"],
+          "en": ["SFTP support", "15 themes", "Tab groups"],
+          "zh-CN": ["SFTP 支持"],
+          "ja": ["SFTP 対応", "bad\\u0007control", "line\\u2028sep", "valid second"]
+        }
+        -->
+        """
+        let parsed = UpdateSummary.parse(body)
+        #expect(parsed["ko"] == ["SFTP 지원", "테마 15종", "탭 그룹"])
+        #expect(parsed["en"] == ["SFTP support", "15 themes", "Tab groups"])
+        #expect(parsed["zh-CN"] == ["SFTP 支持"])
+        #expect(parsed["ja"] == ["SFTP 対応", "valid second"])
+
+        let release = ReleaseInfo(version: AppVersion(1, 0, 0), tag: "mac-v1.0.0",
+                                  pageURL: URL(string: "https://github.com/hsoo-kim/folder-splitter/releases/tag/mac-v1.0.0")!,
+                                  packageURL: nil, packageSHA256: nil, summaryBullets: parsed)
+        #expect(release.bullets(for: .korean).count == 3)
+        #expect(release.bullets(for: .chineseSimplified) == ["SFTP 支持"])
+
+        // Comment > 4096 bytes is rejected.
+        let huge = "<!-- foldersplitter-update-summary\n{\"en\":[\"" + String(repeating: "a", count: 4200) + "\"]}\n-->"
+        #expect(UpdateSummary.parse(huge).isEmpty)
+    }
 }

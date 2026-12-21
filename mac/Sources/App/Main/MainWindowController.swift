@@ -1,12 +1,16 @@
 import AppKit
 
-/// One browser window: sidebar | panes | preview. Owns the pane layout, which pane is active,
-/// the closed tab/split history, and every command that spans panes.
+/// One browser window: global toolbar | sidebar | panes | preview. Owns the pane layout,
+/// active pane tracking, two-scope Undo/Redo close history, detached floating preview,
+/// comparison column sync, and every window-spanning command.
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCommands, NSMenuItemValidation,
-                                  PaneLayoutViewDelegate, NSToolbarDelegate {
+                                  PaneLayoutViewDelegate, MainToolbarViewDelegate {
     static let maxPanes = 4
 
+    private let rootController = NSViewController()
+    private let mainToolbar = MainToolbarView(frame: .zero)
+    private let topHoverStrip = TopHoverStripView(frame: .zero)
     private let splitController = NSSplitViewController()
     private let sidebar = SidebarViewController()
     private let preview = PreviewPaneController()
@@ -18,6 +22,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     private var updateNotice: UpdateNoticeView?
     private var sidebarItem: NSSplitViewItem!
     private var previewItem: NSSplitViewItem!
+    private var splitTopConstraint: NSLayoutConstraint?
+    private var detachedPreviewWindow: PreviewDockableWindowController?
 
     private(set) var panes: [UUID: PaneController] = [:]
     /// Stable slot order (also of hidden panes), so pane 1 stays first when layouts change.
@@ -27,8 +33,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     /// Most recently active first; "the other pane" is the first visible entry that isn't active.
     private var paneMRU: [UUID] = []
     private var closeHistory = CloseHistory()
-    private var layoutSegments: NSToolbarItemGroup?
     private var lastOpen: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
 
     var onChange: (() -> Void)?
 
@@ -37,8 +43,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.minSize = NSSize(width: 640, height: 420)
-        window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = Palette.canvas
         window.tabbingMode = .disallowed
         window.isRestorable = false
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -65,20 +72,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         for pane in panes.values { pane.windowController = self }
         window.delegate = self
         buildContent()
-        buildToolbar()
         if let frame = snapshot?.frame, frame.count == 4,
            NSScreen.screens.contains(where: { $0.visibleFrame.intersects(NSRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])) }) {
             window.setFrame(NSRect(x: frame[0], y: frame[1], width: max(frame[2], 640), height: max(frame[3], 420)), display: false)
         } else {
-            // Assigning contentViewController shrank the window to the empty view; size it like
-            // a new Finder window, capped to the screen.
             let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
             window.setContentSize(NSSize(width: min(1280, visible.width - 80), height: min(820, visible.height - 60)))
             window.center()
         }
         if OffscreenWindows.enabled { window.setFrameOrigin(OffscreenWindows.origin) }
-        // First window ever: give the sidebar Finder's comfortable width instead of its minimum;
-        // after that the split view's autosave remembers what the user chose.
         if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames FolderSplitter.MainSplit") == nil,
            !sidebarItem.isCollapsed {
             window.layoutIfNeeded()
@@ -86,7 +88,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         }
         applyLayout(animated: false)
         activatePane(panes[activePaneID]!, force: true)
-        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .settingsDidChange, object: nil)
+        applyToolbarPinLayout(animated: false)
+        refreshToolbarState()
+        installObservers()
         if snapshot?.isFullScreen == true {
             DispatchQueue.main.async { [weak window] in window?.toggleFullScreen(nil) }
         }
@@ -94,12 +98,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
     // MARK: Building
 
     private func buildContent() {
         let settings = SettingsStore.shared.settings
         layoutView.delegate = self
-        let container = NSView()
+
+        let container = ThemedCanvasView()
         layoutView.translatesAutoresizingMaskIntoConstraints = false
         notice.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
@@ -107,7 +116,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         container.addSubview(footer)
         container.addSubview(notice)
         NSLayoutConstraint.activate([
-            layoutView.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            layoutView.topAnchor.constraint(equalTo: container.topAnchor),
             layoutView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             layoutView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             layoutView.bottomAnchor.constraint(equalTo: footer.topAnchor),
@@ -120,101 +129,187 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             notice.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -Metrics.xl * 2),
         ])
         workspaceContainer = container
-        NotificationCenter.default.addObserver(self, selector: #selector(updateStateChanged), name: .updateStateDidChange, object: nil)
         workspace.view = container
 
+        // Wire Sidebar callbacks
         sidebar.navigator = self
         sidebar.showsFolderTree = settings.showFolderTree
-        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 160
+        sidebar.onOpenSavedGroup = { [weak self] saved, inNewWindow in
+            self?.openSavedGroup(saved, inNewWindow: inNewWindow)
+        }
+        sidebar.onOpenServer = { [weak self] profile, disposition in
+            self?.openServer(profile, disposition: disposition)
+        }
+        sidebar.onShowServersMenu = { [weak self] profile, anchorView in
+            self?.showServersMenu(profile: profile, relativeTo: anchorView)
+        }
+        sidebar.onServerProfileMenu = { [weak self] profile in
+            guard let self else { return nil }
+            return SftpMenus.buildProfileSubmenu(for: profile, context: self.makeSftpMenuContext())
+        }
+        sidebar.onSearchServer = { [weak self] alias in
+            guard let self else { return }
+            self.activePane.activate()
+            self.activePane.addressBar.beginScopedServerSearch(alias: alias)
+        }
+        sidebar.onTransferToServer = { [weak self] profile, urls in
+            self?.transferURLs(urls, toServer: profile)
+        }
+
+        // Wire Preview detach/dock hooks
+        preview.onDetachRequested = { [weak self] in
+            self?.detachPreviewPane()
+        }
+        preview.onDockRequested = { [weak self] in
+            self?.redockPreviewPane()
+        }
+
+        sidebarItem = NSSplitViewItem(viewController: sidebar)
+        sidebarItem.minimumThickness = 170
         sidebarItem.maximumThickness = 420
         sidebarItem.canCollapse = true
         sidebarItem.isCollapsed = !settings.showSidebar
         let workspaceItem = NSSplitViewItem(viewController: workspace)
         workspaceItem.minimumThickness = 320
-        previewItem = NSSplitViewItem(inspectorWithViewController: preview)
+        previewItem = NSSplitViewItem(viewController: preview)
         previewItem.minimumThickness = 220
         previewItem.maximumThickness = 900
         previewItem.canCollapse = true
         previewItem.isCollapsed = !settings.showPreview
         splitController.splitViewItems = [sidebarItem, workspaceItem, previewItem]
         splitController.splitView.autosaveName = "FolderSplitter.MainSplit"
-        contentViewController = splitController
+
+        // Root view hosting MainToolbarView (pinned or auto-hide overlay) + splitController
+        let rootView = ThemedCanvasView()
+        rootController.view = rootView
+        rootController.addChild(splitController)
+
+        mainToolbar.delegate = self
+        topHoverStrip.onHoverChanged = { [weak self] inside in
+            self?.mainToolbar.handleTopEdgeHover(inside: inside)
+        }
+
+        let splitView = splitController.view
+        for sub in [splitView, topHoverStrip, mainToolbar] as [NSView] {
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            rootView.addSubview(sub)
+        }
+
+        let topConstraint = splitView.topAnchor.constraint(
+            equalTo: rootView.safeAreaLayoutGuide.topAnchor,
+            constant: settings.pinToolbar ? MainToolbarView.barHeight : 0
+        )
+        splitTopConstraint = topConstraint
+
+        NSLayoutConstraint.activate([
+            mainToolbar.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
+            mainToolbar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            mainToolbar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            mainToolbar.heightAnchor.constraint(equalToConstant: MainToolbarView.barHeight),
+
+            topHoverStrip.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
+            topHoverStrip.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            topHoverStrip.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            topHoverStrip.heightAnchor.constraint(equalToConstant: 8),
+
+            topConstraint,
+            splitView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            splitView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            splitView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+        ])
+
+        contentViewController = rootController
     }
 
-    private static let layoutGroupID = NSToolbarItem.Identifier("layout")
-    private static let workspacesID = NSToolbarItem.Identifier("workspaces")
-    private static let previewID = NSToolbarItem.Identifier("preview")
-
-    private func buildToolbar() {
-        let toolbar = NSToolbar(identifier: "FolderSplitter.Main")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        window?.toolbar = toolbar
+    private func installObservers() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: .settingsDidChange, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.settingsChanged(note) }
+        })
+        observers.append(nc.addObserver(forName: .updateStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshUpdateNotice() }
+        })
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Self.layoutGroupID, .flexibleSpace, Self.workspacesID,
-         .inspectorTrackingSeparator, Self.previewID]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        switch id {
-        case Self.layoutGroupID:
-            let presets: [PaneLayoutPreset] = [.one, .two, .threeSideBySide, .four]
-            let group = NSToolbarItemGroup(itemIdentifier: id,
-                                           images: presets.map { LayoutGlyph.image(for: $0) },
-                                           selectionMode: .selectOne,
-                                           labels: presets.map(\.title),
-                                           target: self, action: #selector(layoutSegmentChosen(_:)))
-            group.label = tr("Layout", "레이아웃")
-            group.toolTip = tr("Number of panes", "영역 수")
-            for (index, preset) in presets.enumerated() {
-                group.subitems[index].tag = preset.rawValue
-                group.subitems[index].toolTip = preset.title + "  ⌥⌘\(index + 1)"
-            }
-            layoutSegments = group
-            updateLayoutSegments()
-            return group
-        case Self.workspacesID:
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
-            item.label = tr("Workspaces", "작업 구성")
-            item.toolTip = tr("Save and reopen sets of panes and tabs", "영역과 탭 구성을 저장하고 다시 열기")
-            item.menu = WorkspaceMenu.make()
-            item.showsIndicator = true
-            return item
-        case Self.previewID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: nil)
-            item.label = tr("Preview", "미리보기")
-            item.toolTip = tr("Show or hide the preview  ⇧⌘P", "미리보기 보기/가리기  ⇧⌘P")
-            item.isBordered = true
-            item.target = self
-            item.action = #selector(togglePreview(_:))
-            return item
-        default:
-            return nil
+    private func applyToolbarPinLayout(animated: Bool) {
+        let pinned = SettingsStore.shared.settings.pinToolbar
+        topHoverStrip.isHidden = pinned
+        let targetTop: CGFloat = pinned ? MainToolbarView.barHeight : 0
+        if animated && !Motion.reduceMotion {
+            Motion.animate(response: Motion.quickResponse, {
+                self.splitTopConstraint?.animator().constant = targetTop
+            })
+        } else {
+            splitTopConstraint?.constant = targetTop
+        }
+        if pinned {
+            mainToolbar.isHidden = false
+            mainToolbar.alphaValue = 1
+        } else {
+            mainToolbar.hideOverlayImmediately()
+            mainToolbar.isHidden = true
+            mainToolbar.alphaValue = 0
         }
     }
 
-    @objc private func layoutSegmentChosen(_ sender: NSToolbarItemGroup) {
-        let index = sender.selectedIndex
-        guard index >= 0, index < sender.subitems.count,
-              let preset = PaneLayoutPreset(rawValue: sender.subitems[index].tag) else { return }
+    private func refreshToolbarState() {
+        let settings = SettingsStore.shared.settings
+        let preset = layout.shape.flatMap { PaneLayoutPreset(rawValue: $0.rawValue) } ?? .one
+        let state = MainToolbarState(
+            isPinned: settings.pinToolbar,
+            showSidebar: settings.showSidebar,
+            showFolderTree: settings.showFolderTree,
+            showPreview: settings.showPreview,
+            activeLayout: preset,
+            visiblePaneCount: visiblePaneCount,
+            canUndoClose: closeHistory.canUndo,
+            canRedoClose: closeHistory.canRedo,
+            canCloseTab: !activePane.tabs.isEmpty || visiblePaneCount > 1
+        )
+        mainToolbar.apply(state)
+    }
+
+    // MARK: MainToolbarViewDelegate
+
+    func mainToolbar(_ toolbar: MainToolbarView, didTogglePin pinned: Bool) {
+        SettingsStore.shared.update { $0.pinToolbar = pinned }
+    }
+
+    func mainToolbar(_ toolbar: MainToolbarView, didSelectLayout preset: PaneLayoutPreset) {
         apply(preset)
     }
 
-    private func updateLayoutSegments() {
-        guard let group = layoutSegments else { return }
-        let count = layout.panes.count
-        group.selectedIndex = [1, 2, 3, 4].firstIndex(of: count) ?? -1
+    func mainToolbarWorkspacesMenu(_ toolbar: MainToolbarView) -> NSMenu? {
+        WorkspaceMenu.make()
+    }
+
+    func mainToolbarDidRequestUndoClose(_ toolbar: MainToolbarView) {
+        undoClosedTab(nil)
+    }
+
+    func mainToolbarDidRequestRedoClose(_ toolbar: MainToolbarView) {
+        redoClosedTab(nil)
+    }
+
+    func mainToolbar(_ toolbar: MainToolbarView, didChangeOverlayVisibility visible: Bool) {
+        guard !SettingsStore.shared.settings.pinToolbar else {
+            mainToolbar.isHidden = false
+            mainToolbar.alphaValue = 1
+            return
+        }
+        if visible {
+            mainToolbar.isHidden = false
+            Motion.animate(response: Motion.quickResponse, {
+                self.mainToolbar.animator().alphaValue = 1
+            })
+        } else {
+            Motion.animate(response: Motion.quickResponse, {
+                self.mainToolbar.animator().alphaValue = 0
+            }, completion: { [weak self] in
+                guard let self, !SettingsStore.shared.settings.pinToolbar, self.mainToolbar.alphaValue == 0 else { return }
+                self.mainToolbar.isHidden = true
+            })
+        }
     }
 
     // MARK: Panes
@@ -230,6 +325,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         paneMRU.removeAll { $0 == pane.id }
         paneMRU.insert(pane.id, at: 0)
         for other in panes.values { other.isActive = other.id == pane.id }
+        layoutView.setActivePane(activePaneID)
         activePaneChanged()
     }
 
@@ -248,18 +344,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             panes[id]?.canClose = visible.count > 1
         }
         layoutView.apply(layout, animated: animated)
+        layoutView.setActivePane(activePaneID)
         if !visible.contains(activePaneID), let first = visible.first, let pane = panes[first] {
             activatePane(pane, force: true)
         }
-        updateLayoutSegments()
+        updateComparisonColumns()
+        refreshToolbarState()
+        for pane in visiblePanes where pane.isViewLoaded { pane.refreshCommandBars() }
         notifyChange()
+    }
+
+    /// Auto-toggles the 3-column comparison layout (Name / Size / Date modified) across all local
+    /// panes whenever at least one visible pane shows an `sftp://` tab.
+    private func updateComparisonColumns() {
+        let hasRemote = visiblePanes.contains { $0.isShowingRemoteTab }
+        for pane in allPanes {
+            pane.setComparisonColumnsEnabled(hasRemote)
+        }
     }
 
     /// Splits `pane` on `edge` with a new empty pane. Returns nil at the four-pane limit.
     @discardableResult
     func split(_ pane: PaneController, edge: SplitEdge) -> PaneController? {
         guard visiblePaneCount < Self.maxPanes else {
-            showNotice(tr("Up to four panes fit in a window.", "한 윈도우에서 영역을 최대 4개까지 사용할 수 있습니다."))
+            showNotice(tr("Up to four panes fit in a window.", "한 윈도우에서 영역을 최대 4개까지 사용할 수 있습니다.",
+                          "一个窗口最多可容纳 4 个窗格。", "1 つのウィンドウには最大 4 つのペインを配置できます。"))
             NSSound.beep()
             return nil
         }
@@ -277,7 +386,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         return newPane
     }
 
-    /// A hidden pane has to make room: its tabs go to the close history so they can be reopened.
     private func discardHiddenPane(_ id: UUID) {
         guard let pane = panes[id] else { return }
         for (index, tab) in pane.snapshot.tabs.enumerated() {
@@ -315,7 +423,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     private func apply(_ preset: PaneLayoutPreset) {
         guard let shape = LayoutShape(rawValue: preset.rawValue) else { return }
         let count = shape.paneCount
-        // Keep the active pane visible (or a pane with tabs if the active one is empty).
         let keep = activePane.tabs.isEmpty
             ? (visiblePanes.first { !$0.tabs.isEmpty }?.id ?? activePaneID)
             : activePaneID
@@ -337,12 +444,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         refreshReopenStates()
     }
 
-    // MARK: Opening
+    // MARK: Opening & SFTP Integration
 
     func open(_ url: URL, disposition: OpenDisposition, from pane: PaneController?) {
         let source = pane ?? activePane
-        // Resolve concurrently, apply in request order: opening several folders at once must give
-        // the same tab order (and frontmost tab) every time.
         let previous = lastOpen
         lastOpen = Task { @MainActor in
             let target = await LocationResolver.resolve(url)
@@ -373,12 +478,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         other.focusList()
     }
 
-    /// Reveal requests from other apps ("Show in Finder") and the Services menu.
     func reveal(_ urls: [URL]) {
         guard let first = urls.first else { return }
         Task { @MainActor in
             let target = await LocationResolver.resolve(first)
-            let extra = urls.dropFirst().filter { $0.deletingLastPathComponent().standardizedFileURL == target.folder }
+            let extra = urls.dropFirst().filter {
+                LocationURL.isLocal($0) && LocationURL.isLocal(target.folder)
+                && $0.deletingLastPathComponent().standardizedFileURL == target.folder
+            }
             activePane.show(target.folder, selecting: target.selection + extra)
             activePane.focusList()
         }
@@ -386,59 +493,249 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     func searchPriorityRoots(from pane: PaneController) -> [String] {
         var roots: [String] = []
-        if let folder = pane.currentFolder { roots.append(folder.path) }
-        for other in allPanes { roots += other.openFolders.map(\.path) }
-        roots += AppServices.shared.favorites.favorites.map(\.path)
-        roots += AppServices.shared.history.frequentFolders
+        if let folder = pane.currentFolder, LocationURL.isLocal(folder) { roots.append(folder.path) }
+        for other in allPanes { roots += other.openLocalFolders.map(\.path) }
+        roots += (AppServices.shared?.favorites.favorites ?? []).filter(LocationURL.isLocal(_:)).map(\.path)
+        roots += (AppServices.shared?.history.frequentFolders ?? []).filter { !SftpPath.hasScheme($0) }
         var seen = Set<String>()
         return roots.filter { seen.insert($0).inserted }
+    }
+
+    private func openSavedGroup(_ saved: SavedGroup, inNewWindow: Bool) {
+        if inNewWindow {
+            let urls = saved.paths.compactMap { LocationURL.parse($0, isDirectory: true) }
+            guard !urls.isEmpty else { return }
+            let groupID = UUID()
+            let tabs = urls.map { TabState(folder: $0, groupID: groupID) }
+            let snap = TabGroupSnapshot(id: groupID, name: saved.name, color: saved.color,
+                                        savedID: saved.id, isCollapsed: false, start: 0, count: tabs.count)
+            (NSApp.delegate as? AppDelegate)?.openWindow(with: tabs, group: snap)
+            return
+        }
+        // Focus already-open linked group in any visible pane first.
+        for pane in visiblePanes {
+            if pane.focusSavedGroup(id: saved.id) {
+                activatePane(pane)
+                pane.focusList()
+                return
+            }
+        }
+        activePane.openSavedGroup(saved)
+        activePane.focusList()
+    }
+
+    private func openServer(_ profile: SftpProfile, disposition: OpenDisposition) {
+        guard let workspace = AppServices.shared?.sftp else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !workspace.connectionState(for: profile.alias).isConnected {
+                let ok = await SftpUIConnectionFlow.connect(alias: profile.alias, workspace: workspace, in: self.window)
+                guard ok else { return }
+            }
+            let root = workspace.rootPath(for: profile.alias) ?? (profile.startPath == "." ? "/" : profile.startPath)
+            guard let url = LocationURL.sftpURL(alias: profile.alias, posixPath: root) else { return }
+            self.open(url, disposition: disposition, from: self.activePane)
+        }
+    }
+
+    private func transferURLs(_ urls: [URL], toServer profile: SftpProfile) {
+        guard !urls.isEmpty, let workspace = AppServices.shared?.sftp else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let window = self.window else { return }
+            if !workspace.connectionState(for: profile.alias).isConnected {
+                let ok = await SftpUIConnectionFlow.connect(alias: profile.alias, workspace: workspace, in: window)
+                guard ok else { return }
+            }
+            let destDir = workspace.rootPath(for: profile.alias) ?? (profile.startPath == "." ? "/" : profile.startPath)
+            let localSources = urls.filter(LocationURL.isLocal(_:)).map(\.standardizedFileURL.path)
+            if !localSources.isEmpty {
+                let req = SftpTransferRequest(sourceAlias: nil, sourcePaths: localSources,
+                                              destinationAlias: profile.alias, destinationDirectory: destDir,
+                                              direction: .upload)
+                UIHooks.presentSftpTransfer?(req, window, nil)
+                return
+            }
+            let remoteSources = urls.compactMap(LocationURL.sftpPath(from:))
+            if let first = remoteSources.first {
+                let sameServer = first.alias.caseInsensitiveCompare(profile.alias) == .orderedSame
+                let req = SftpTransferRequest(sourceAlias: first.alias, sourcePaths: remoteSources.map(\.path),
+                                              destinationAlias: profile.alias, destinationDirectory: destDir,
+                                              direction: sameServer ? .sameServerCopy : .serverToServer)
+                UIHooks.presentSftpTransfer?(req, window, nil)
+            }
+        }
+    }
+
+    private func makeSftpMenuContext() -> SftpMenuContext {
+        let browser = activePane.currentSftpBrowser
+        return SftpMenuContext(
+            window: window,
+            workspace: AppServices.shared?.sftp,
+            activeBrowserLocation: browser?.location,
+            activeBrowserCanTransfer: browser?.canTransfer ?? false,
+            activeBrowserInTrash: browser?.inTrash ?? false,
+            onOpenInNewTab: { [weak self] profile, rootPath in
+                guard let self, let url = LocationURL.sftpURL(alias: profile.alias, posixPath: rootPath) else { return }
+                self.activePane.addTab(folder: url, activate: true)
+            },
+            onSearchServer: { [weak self] alias in
+                guard let self else { return }
+                self.activePane.activate()
+                self.activePane.addressBar.beginScopedServerSearch(alias: alias)
+            }
+        )
+    }
+
+    private func showServersMenu(profile: SftpProfile?, relativeTo anchorView: NSView) {
+        let context = makeSftpMenuContext()
+        let point = NSPoint(x: 0, y: anchorView.isFlipped ? anchorView.bounds.maxY : 0)
+        if let profile {
+            SftpMenus.showSingleServerMenu(for: profile, context: context, relativeTo: anchorView, at: point)
+        } else {
+            SftpMenus.showAllServersMenu(context: context, relativeTo: anchorView, at: point)
+        }
+    }
+
+    // MARK: Preview Detach / Re-Dock
+
+    private func detachPreviewPane() {
+        guard detachedPreviewWindow == nil, let hostWindow = window else { return }
+        let frame = preview.view.window.map { w in
+            let rectInWin = preview.view.convert(preview.view.bounds, to: nil)
+            let screenRect = w.convertToScreen(rectInWin)
+            return NSRect(x: screenRect.minX - 18, y: screenRect.minY - 12,
+                          width: max(360, screenRect.width), height: max(460, screenRect.height))
+        } ?? NSRect(x: hostWindow.frame.maxX - 420, y: hostWindow.frame.minY + 40, width: 400, height: 560)
+
+        let floating = PreviewDockableWindowController(
+            initialFrame: frame,
+            initialURLs: activePane.selectedURLs,
+            pinned: preview.isPinned
+        )
+        floating.onDockRequested = { [weak self] in
+            self?.redockPreviewPane()
+        }
+        floating.onMoveFinished = { [weak self] screenPoint in
+            guard let self, let hostWindow = self.window else { return }
+            let previewWidth = max(260, self.detachedPreviewWindow?.window?.frame.width ?? 340)
+            if PreviewDockableWindowController.shouldDock(at: screenPoint, in: hostWindow, previewWidth: previewWidth) {
+                self.redockPreviewPane()
+            }
+        }
+        floating.onClose = { [weak self] in
+            guard let self else { return }
+            self.detachedPreviewWindow = nil
+            SettingsStore.shared.update { $0.showPreview = false }
+        }
+        detachedPreviewWindow = floating
+        previewItem.isCollapsed = true
+        floating.showWindow(nil)
+    }
+
+    private func redockPreviewPane() {
+        guard let floating = detachedPreviewWindow else { return }
+        let pinned = floating.previewController.isPinned
+        detachedPreviewWindow = nil
+        floating.closeSilently()
+        preview.setPinned(pinned)
+        if !SettingsStore.shared.settings.showPreview {
+            SettingsStore.shared.update { $0.showPreview = true }
+        }
+        Motion.animate({ self.previewItem.animator().isCollapsed = false })
+        preview.show(activePane.selectedURLs)
+    }
+
+    private func pushSelectionToPreview(_ urls: [URL]) {
+        if let floating = detachedPreviewWindow {
+            floating.previewController.show(urls)
+        } else if !previewItem.isCollapsed {
+            preview.show(urls)
+        }
     }
 
     // MARK: Pane callbacks
 
     func paneDidChange(_ pane: PaneController) {
+        updateComparisonColumns()
+        for other in visiblePanes where other !== pane && other.isViewLoaded {
+            other.refreshCommandBars()
+        }
         if pane.id == activePaneID { activePaneChanged() }
+        refreshToolbarState()
         notifyChange()
     }
 
     func paneContentDidChange(_ pane: PaneController) {
+        updateComparisonColumns()
+        for other in visiblePanes where other !== pane && other.isViewLoaded {
+            other.refreshCommandBars()
+        }
         guard pane.id == activePaneID else { return }
         activePaneChanged()
     }
 
     func paneSelectionDidChange(_ pane: PaneController) {
         guard pane.id == activePaneID else { return }
-        if !previewItem.isCollapsed { preview.show(pane.selectedURLs) }
+        pushSelectionToPreview(pane.selectedURLs)
     }
 
     private func activePaneChanged() {
         let folder = activePane.currentFolder
         window?.title = folder == nil ? "Folder Splitter" : (activePane.selectedTab?.title ?? "Folder Splitter")
-        window?.representedURL = folder
+        window?.representedURL = folder.flatMap { LocationURL.isLocal($0) ? $0 : nil }
         sidebar.followActiveFolder(folder)
-        if !previewItem.isCollapsed { preview.show(activePane.selectedURLs) }
+        pushSelectionToPreview(activePane.selectedURLs)
+        refreshToolbarState()
     }
 
     private func notifyChange() { onChange?() }
 
-    // MARK: Close history
+    // MARK: Two-Scope Undo & Redo Close History
 
     func recordClosedTab(_ tab: TabSnapshot, pane: UUID, index: Int) {
-        guard tab.path != nil else { return }   // blank tabs are not worth restoring
+        guard tab.path != nil else { return }
         closeHistory.push(.tab(paneID: pane, index: index, tab: tab))
         refreshReopenStates()
     }
 
-    func canReopenTab(in pane: UUID) -> Bool { closeHistory.hasTabs(in: pane) }
+    func recordClosedTabsBatch(_ tabs: [ClosedIndexedTab], pane: UUID) {
+        guard !tabs.isEmpty else { return }
+        closeHistory.push(.tabsBatch(paneID: pane, tabs: tabs))
+        refreshReopenStates()
+    }
 
-    func reopenClosedTab(in pane: PaneController) {
-        guard let item = closeHistory.popLatest(tabIn: pane.id) else { return }
+    func recordClosedGroup(_ group: TabGroupSnapshot, tabs: [TabSnapshot], selectedMember: Int, pane: UUID) {
+        guard !tabs.isEmpty else { return }
+        closeHistory.push(.group(paneID: pane, group: group, tabs: tabs, selectedMember: selectedMember))
+        refreshReopenStates()
+    }
+
+    func canReopenTab(in pane: UUID) -> Bool { closeHistory.canUndo(in: pane) }
+    func canUndoClosedTab(in pane: UUID) -> Bool { closeHistory.canUndo(in: pane) }
+    func canRedoClosedTab(in pane: UUID) -> Bool { closeHistory.canRedo(in: pane) }
+
+    func reopenClosedTab(in pane: PaneController) { undoClosedTab(in: pane) }
+
+    func undoClosedTab(in pane: PaneController) {
+        guard let item = closeHistory.undo(in: pane.id) else { return }
         restore(item)
     }
 
-    @objc func reopenClosedTab(_ sender: Any?) {
-        guard let item = closeHistory.popLatest() else { NSSound.beep(); return }
+    func redoClosedTab(in pane: PaneController) {
+        guard let item = closeHistory.redo(in: pane.id) else { return }
+        reclose(item)
+    }
+
+    @objc func reopenClosedTab(_ sender: Any?) { undoClosedTab(sender) }
+
+    @objc func undoClosedTab(_ sender: Any?) {
+        guard let item = closeHistory.undoGlobal() else { NSSound.beep(); return }
         restore(item)
+    }
+
+    @objc func redoClosedTab(_ sender: Any?) {
+        guard let item = closeHistory.redoGlobal() else { NSSound.beep(); return }
+        reclose(item)
     }
 
     private func restore(_ item: ClosedItem) {
@@ -453,12 +750,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             for entry in batch.sorted(by: { $0.index < $1.index }) {
                 target.addTab(folder: nil, at: entry.index, history: entry.tab)
             }
-        case .group(let paneID, _, let tabs, let selectedMember):
+        case .group(let paneID, let groupSnap, let tabSnaps, let selectedMember):
             let target = panes[paneID].flatMap { layout.panes.contains($0.id) ? $0 : nil } ?? activePane
             activatePane(target)
-            for (offset, tab) in tabs.enumerated() {
-                target.addTab(folder: nil, activate: offset == selectedMember, history: tab)
-            }
+            let restoredGroup = PaneTabGroup(id: groupSnap.id, name: groupSnap.name, color: groupSnap.color,
+                                             savedID: groupSnap.savedID, isCollapsed: false)
+            let restoredTabs = tabSnaps.map { TabState(snapshot: $0, groupID: restoredGroup.id) }
+            target.insertGroup(restoredGroup, tabs: restoredTabs, at: groupSnap.start, selectingMember: selectedMember)
         case .pane(let snapshot, let before, let after):
             guard visiblePaneCount < Self.maxPanes else { NSSound.beep(); break }
             let pane = PaneController(id: snapshot.id, snapshot: snapshot)
@@ -476,8 +774,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         refreshReopenStates()
     }
 
+    private func reclose(_ item: ClosedItem) {
+        switch item {
+        case .tab(let paneID, _, let tab):
+            let target = panes[paneID] ?? allPanes.first { $0.tabs.contains { $0.id == tab.id } }
+            target?.closeTabsWithoutHistory(ids: [tab.id])
+        case .tabsBatch(let paneID, let batch):
+            let ids = batch.map(\.tab.id)
+            let target = panes[paneID] ?? activePane
+            target.closeTabsWithoutHistory(ids: ids)
+        case .group(let paneID, let groupSnap, let tabSnaps, _):
+            let target = panes[paneID] ?? activePane
+            target.closeGroupWithoutHistory(groupID: groupSnap.id, fallbackTabIDs: tabSnaps.map(\.id))
+        case .pane(let snapshot, _, _):
+            guard visiblePaneCount > 1, let pane = panes[snapshot.id],
+                  let after = layout.removing(pane.id) else { break }
+            removePane(pane.id)
+            layout = after
+            if let next = paneMRU.first(where: { after.panes.contains($0) }).flatMap({ panes[$0] }) {
+                activatePane(next, force: true)
+            }
+            applyLayout(animated: true)
+        }
+        refreshReopenStates()
+    }
+
     private func refreshReopenStates() {
         for pane in panes.values where pane.isViewLoaded { pane.refreshReopenState() }
+        refreshToolbarState()
     }
 
     private static func sameStructure(_ a: PaneLayoutTree, _ b: PaneLayoutTree) -> Bool {
@@ -489,30 +813,85 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         }
     }
 
-    // MARK: Tab moves
+    // MARK: Tab & Group Moves
 
-    func acceptTab(_ payload: TabDragPayload, into target: PaneController, at index: Int?) -> Bool {
+    func acceptTab(_ payload: TabDragPayload, into target: PaneController, at index: Int?,
+                   joinGroup groupID: UUID? = nil) -> Bool {
         guard let source = (NSApp.delegate as? AppDelegate)?.pane(payload.paneID, inWindow: payload.windowNumber) else { return false }
+        var seen = Set<UUID>()
+        let allIDs = ([payload.tabID] + (payload.additionalTabIDs ?? [])).filter { seen.insert($0).inserted }
         if source === target {
-            guard let from = target.tabs.firstIndex(where: { $0.id == payload.tabID }) else { return false }
             let destination = min(index ?? target.tabs.count, target.tabs.count)
-            target.tabBar(tabBarPlaceholder, didMove: payload.tabID, to: destination > from ? destination - 1 : destination)
+            target.tabBar(target.tabBar, didMove: allIDs, to: destination, joinGroup: groupID)
             return true
         }
-        guard let detached = source.detachTab(payload.tabID) else { return false }
-        target.insert(detached.tab, at: index)
+        let detached = source.detachTabs(allIDs)
+        guard !detached.isEmpty else { return false }
+        target.insert(detached, at: index, joinGroup: groupID)
         if let window = target.view.window { window.makeKeyAndOrderFront(nil) }
         activatePane(target)
         return true
     }
 
-    /// Tab bars reorder themselves; this placeholder only satisfies the delegate signature.
-    private var tabBarPlaceholder: TabBarView { TabBarView(frame: .zero) }
+    func acceptGroup(_ payload: TabGroupDragPayload, into target: PaneController, at index: Int?) -> Bool {
+        guard let source = (NSApp.delegate as? AppDelegate)?.pane(payload.paneID, inWindow: payload.windowNumber) else { return false }
+        if source === target {
+            target.tabBar(target.tabBar, didReorderGroup: payload.groupID, to: index ?? target.tabs.count)
+            return true
+        }
+        guard let detached = source.detachGroup(payload.groupID), !detached.tabs.isEmpty else { return false }
+        let ok = target.insertGroup(detached.group, tabs: detached.tabs, at: index)
+        if ok {
+            if let window = target.view.window { window.makeKeyAndOrderFront(nil) }
+            activatePane(target)
+        } else {
+            _ = source.insertGroup(detached.group, tabs: detached.tabs, at: nil)
+        }
+        return ok
+    }
 
     func moveTab(_ tabID: UUID, from source: PaneController, toNewPaneAt edge: SplitEdge) {
-        guard let created = split(source, edge: edge), let detached = source.detachTab(tabID) else { return }
-        created.insert(detached.tab, at: nil)
+        moveTabs([tabID], from: source, toNewPaneAt: edge)
+    }
+
+    func moveTabs(_ tabIDs: [UUID], from source: PaneController, toNewPaneAt edge: SplitEdge) {
+        guard let created = split(source, edge: edge) else { return }
+        let detached = source.detachTabs(tabIDs)
+        guard !detached.isEmpty else {
+            close(created)
+            return
+        }
+        created.insert(detached, at: nil)
         activatePane(created)
+    }
+
+    func moveGroupDisabledReason(_ groupID: UUID, from source: PaneController, toPaneNumber paneNumber: Int) -> String? {
+        if paneNumber == source.number {
+            return tr("Current pane", "현재 영역", "当前窗格", "現在のペイン")
+        }
+        let visible = visiblePanes
+        guard paneNumber >= 1, paneNumber <= visible.count else {
+            return tr("Pane \(paneNumber) isn't open", "영역 \(paneNumber)이(가) 열려 있지 않음",
+                      "窗格 \(paneNumber) 未打开", "ペイン \(paneNumber) は開いていません")
+        }
+        let target = visible[paneNumber - 1]
+        let groupCount = source.tabs.filter { !$0.isPinned && $0.groupID == groupID }.count
+        if target.tabs.count + groupCount > PaneController.tabLimit {
+            return tr("Tab limit reached", "탭 제한 도달", "已达到标签页上限", "タブの上限に達しています")
+        }
+        return nil
+    }
+
+    func moveGroup(_ groupID: UUID, from source: PaneController, toPaneNumber paneNumber: Int) {
+        let visible = visiblePanes
+        guard paneNumber >= 1, paneNumber <= visible.count else { return }
+        let target = visible[paneNumber - 1]
+        guard target !== source, let detached = source.detachGroup(groupID), !detached.tabs.isEmpty else { return }
+        if target.insertGroup(detached.group, tabs: detached.tabs, at: nil) {
+            activatePane(target)
+        } else {
+            _ = source.insertGroup(detached.group, tabs: detached.tabs, at: nil)
+        }
     }
 
     // MARK: Notices
@@ -521,9 +900,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     // MARK: Update notice
 
-    @objc private func updateStateChanged() { refreshUpdateNotice() }
-
-    /// Only the front main window shows the update card; it rises out of the footer and sinks back.
     func refreshUpdateNotice() {
         let updates = UpdateController.shared
         let front = (NSApp.delegate as? AppDelegate)?.frontController === self
@@ -562,8 +938,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     func compare(from pane: PaneController) {
         guard let window, let left = pane.currentFolder, let other = otherPane(of: pane), let right = other.currentFolder else { return }
-        CompareSheetController.present(left: left, right: right, in: window) { [weak pane, weak other] leftItems, rightItems in
-            // Each call carries one side; leave the other pane's selection alone.
+        CompareSheetController.present(
+            left: left,
+            right: right,
+            leftLabel: pane.selectedTab?.title,
+            rightLabel: other.selectedTab?.title,
+            leftPaneNumber: pane.number,
+            rightPaneNumber: other.number,
+            in: window
+        ) { [weak pane, weak other] leftItems, rightItems in
             if !leftItems.isEmpty { pane?.currentList?.select(leftItems) }
             if !rightItems.isEmpty { other?.currentList?.select(rightItems) }
         }
@@ -583,7 +966,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         (layout, visiblePanes.map(\.snapshot), activePaneID)
     }
 
-    /// Replaces this window's panes with a saved workspace.
     func load(_ workspace: Workspace) {
         for id in paneOrder { removePane(id) }
         let restored = workspace.panes.prefix(Self.maxPanes).map { PaneController(id: $0.id, snapshot: $0) }
@@ -634,6 +1016,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         }
     }
 
+    func paneLayoutView(_ view: PaneLayoutView, canAcceptGroup payload: TabGroupDragPayload, on pane: UUID, zone: DockZone) -> Bool {
+        switch zone {
+        case .center: return payload.paneID != pane
+        case .edge: return visiblePaneCount < Self.maxPanes
+        }
+    }
+
+    func paneLayoutView(_ view: PaneLayoutView, acceptGroup payload: TabGroupDragPayload, on paneID: UUID, zone: DockZone) -> Bool {
+        guard let target = panes[paneID] else { return false }
+        switch zone {
+        case .center:
+            return acceptGroup(payload, into: target, at: nil)
+        case .edge(let edge):
+            guard let created = split(target, edge: edge) else { return false }
+            if acceptGroup(payload, into: created, at: nil) { return true }
+            close(created)
+            return false
+        }
+    }
+
     // MARK: WindowCommands
 
     @objc func setPaneLayout(_ sender: Any?) {
@@ -653,7 +1055,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     private func cyclePane(_ step: Int) {
         let visible = layout.panes
-        guard visible.count > 1, let index = visible.firstIndex(of: activePaneID), let pane = panes[visible[(index + step + visible.count) % visible.count]] else { return }
+        guard visible.count > 1, let index = visible.firstIndex(of: activePaneID),
+              let pane = panes[visible[(index + step + visible.count) % visible.count]] else { return }
         activatePane(pane)
         pane.focusList()
     }
@@ -662,7 +1065,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         guard let number = (sender as? NSMenuItem)?.tag else { return }
         let visible = layout.panes
         guard number >= 1, number <= visible.count, let pane = panes[visible[number - 1]] else {
-            showNotice(tr("Pane \(number) isn't open.", "영역 \(number)이(가) 열려 있지 않습니다."))
+            showNotice(tr("Pane \(number) isn't open.", "영역 \(number)이(가) 열려 있지 않습니다.",
+                          "窗格 \(number) 未打开。", "ペイン \(number) は開いていません。"))
             return
         }
         activatePane(pane)
@@ -674,16 +1078,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         close(activePane)
     }
 
-    @objc func toggleSidebar(_ sender: Any?) {
-        SettingsStore.shared.update { $0.showSidebar.toggle() }
-    }
-
+    @objc func toggleSidebar(_ sender: Any?) { SettingsStore.shared.update { $0.showSidebar.toggle() } }
     @objc func toggleFolderTree(_ sender: Any?) { SettingsStore.shared.update { $0.showFolderTree.toggle() } }
     @objc func togglePreview(_ sender: Any?) { SettingsStore.shared.update { $0.showPreview.toggle() } }
     @objc func toggleStatusBar(_ sender: Any?) { SettingsStore.shared.update { $0.showStatusBar.toggle() } }
     @objc func toggleHiddenFiles(_ sender: Any?) { SettingsStore.shared.update { $0.showHiddenFiles.toggle() } }
     @objc func toggleFilenameExtensions(_ sender: Any?) { SettingsStore.shared.update { $0.showAllExtensions.toggle() } }
     @objc func toggleFoldersFirst(_ sender: Any?) { SettingsStore.shared.update { $0.foldersFirst.toggle() } }
+    @objc func toggleCommandBar(_ sender: Any?) { SettingsStore.shared.update { $0.showCommandBar.toggle() } }
+    @objc func toggleVerticalSeparators(_ sender: Any?) { SettingsStore.shared.update { $0.showVerticalSeparators.toggle() } }
+    @objc func toggleHighlightSortedColumn(_ sender: Any?) { SettingsStore.shared.update { $0.highlightSortedColumn.toggle() } }
+    @objc func togglePinToolbar(_ sender: Any?) { SettingsStore.shared.update { $0.pinToolbar.toggle() } }
+
+    @objc func toggleDetailsPane(_ sender: Any?) {
+        SettingsStore.shared.update {
+            if $0.showPreview && $0.showPreviewDetails {
+                $0.showPreviewDetails = false
+            } else {
+                $0.showPreview = true
+                $0.showPreviewDetails = true
+            }
+        }
+    }
+
+    @objc func selectTheme(_ sender: Any?) {
+        guard let themeID = (sender as? NSMenuItem)?.representedObject as? String else { return }
+        SettingsStore.shared.update { $0.themeID = themeID }
+    }
+
+    @objc func openCustomColors(_ sender: Any?) {
+        guard let window else { return }
+        UIHooks.presentCustomColors?(window)
+    }
+
+    @objc func selectActivePaneColor(_ sender: Any?) {
+        guard let raw = (sender as? NSMenuItem)?.representedObject as? String,
+              let color = PaneHighlight(rawValue: raw) else { return }
+        SettingsStore.shared.update { $0.paneHighlight = color }
+    }
+
+    @objc func restoreFavorites(_ sender: Any?) {
+        guard let window else { return }
+        UIHooks.presentRestoreFavorites?(window)
+    }
+
+    @objc func importFavorites(_ sender: Any?) {
+        SidebarFavoritesSupport.presentImportJSON(in: window)
+    }
+
+    @objc func exportFavorites(_ sender: Any?) {
+        SidebarFavoritesSupport.presentExportJSON(in: window)
+    }
+
+    @objc func removeAllFavorites(_ sender: Any?) {
+        AppServices.shared?.favorites.removeAll()
+    }
 
     @objc func increaseTextSize(_ sender: Any?) { stepTextSize(1) }
     @objc func decreaseTextSize(_ sender: Any?) { stepTextSize(-1) }
@@ -699,13 +1148,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     @objc func saveWorkspace(_ sender: Any?) {
         guard let window else { return }
         let store = SessionCoordinator.shared.workspaces
-        let suggested = activePane.currentFolder.map { _ in activePane.selectedTab?.title ?? "" } ?? tr("Workspace", "작업 구성")
+        let suggested = activePane.currentFolder.map { _ in activePane.selectedTab?.title ?? "" } ?? uiText("Workspaces")
         WorkspaceSheets.askName(in: window, suggested: suggested, existing: store.workspaces.map(\.name)) { [weak self] name in
             guard let self, let name else { return }
             let current = self.workspaceSnapshot
             store.save(Workspace(name: name, layout: current.layout, panes: current.panes,
                                  activePane: current.active, savedAt: Date()))
-            self.showNotice(tr("Saved “\(name)”.", "“\(name)”을(를) 저장했습니다."))
+            self.showNotice(tr("Saved “\(name)”.", "“\(name)”을(를) 저장했습니다.",
+                               "已保存“\(name)”。", "“\(name)”を保存しました。"))
         }
     }
 
@@ -725,58 +1175,116 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let settings = SettingsStore.shared.settings
         switch item.action {
-        case #selector(reopenClosedTab(_:)): return !closeHistory.isEmpty
+        case #selector(reopenClosedTab(_:)), #selector(undoClosedTab(_:)):
+            return closeHistory.canUndo
+        case #selector(redoClosedTab(_:)):
+            return closeHistory.canRedo
         case #selector(setPaneLayout(_:)):
             let shape = LayoutShape(rawValue: item.tag)
             item.state = shape != nil && layout.shape == shape ? .on : .off
             return true
-        case #selector(focusNextPane(_:)), #selector(focusPreviousPane(_:)), #selector(equalizePanes(_:)), #selector(closePane(_:)):
+        case #selector(focusNextPane(_:)), #selector(focusPreviousPane(_:)),
+             #selector(equalizePanes(_:)), #selector(closePane(_:)):
             return visiblePaneCount > 1
-        case #selector(focusPane(_:)): return item.tag <= visiblePaneCount
+        case #selector(focusPane(_:)):
+            return item.tag <= visiblePaneCount
         case #selector(toggleSidebar(_:)):
-            item.title = settings.showSidebar ? tr("Hide Sidebar", "사이드바 가리기") : tr("Show Sidebar", "사이드바 보기")
-        case #selector(toggleFolderTree(_:)): item.state = settings.showFolderTree ? .on : .off
+            item.title = settings.showSidebar
+                ? tr("Hide Sidebar", "사이드바 가리기", "隐藏侧边栏", "サイドバーを隠す")
+                : tr("Show Sidebar", "사이드바 보기", "显示侧边栏", "サイドバーを表示")
+        case #selector(toggleFolderTree(_:)):
+            item.state = settings.showFolderTree ? .on : .off
         case #selector(togglePreview(_:)):
-            item.title = settings.showPreview ? tr("Hide Preview", "미리보기 가리기") : tr("Show Preview", "미리보기 보기")
+            item.title = settings.showPreview
+                ? tr("Hide Preview", "미리보기 가리기", "隐藏预览", "プレビューを隠す")
+                : tr("Show Preview", "미리보기 보기", "显示预览", "プレビューを表示")
         case #selector(toggleStatusBar(_:)):
-            item.title = settings.showStatusBar ? tr("Hide Status Bar", "상태 막대 가리기") : tr("Show Status Bar", "상태 막대 보기")
+            item.title = settings.showStatusBar
+                ? tr("Hide Status Bar", "상태 막대 가리기", "隐藏状态栏", "ステータスバーを隠す")
+                : tr("Show Status Bar", "상태 막대 보기", "显示状态栏", "ステータスバーを表示")
         case #selector(toggleHiddenFiles(_:)):
-            item.title = settings.showHiddenFiles ? tr("Hide Hidden Files", "숨김 파일 가리기") : tr("Show Hidden Files", "숨김 파일 보기")
-        case #selector(toggleFilenameExtensions(_:)): item.state = settings.showAllExtensions ? .on : .off
-        case #selector(toggleFoldersFirst(_:)): item.state = settings.foldersFirst ? .on : .off
-        case #selector(increaseTextSize(_:)): return settings.textSize != TextSize.allCases.last
-        case #selector(decreaseTextSize(_:)): return settings.textSize != TextSize.allCases.first
-        case #selector(manageWorkspaces(_:)): return !SessionCoordinator.shared.workspaces.workspaces.isEmpty
-        default: break
+            item.title = settings.showHiddenFiles
+                ? tr("Hide Hidden Files", "숨김 파일 가리기", "隐藏隐藏文件", "隠しファイルを隠す")
+                : tr("Show Hidden Files", "숨김 파일 보기", "显示隐藏文件", "隠しファイルを表示")
+        case #selector(toggleFilenameExtensions(_:)):
+            item.state = settings.showAllExtensions ? .on : .off
+        case #selector(toggleFoldersFirst(_:)):
+            item.state = settings.foldersFirst ? .on : .off
+        case #selector(toggleCommandBar(_:)):
+            item.state = settings.showCommandBar ? .on : .off
+        case #selector(toggleVerticalSeparators(_:)):
+            item.state = settings.showVerticalSeparators ? .on : .off
+        case #selector(toggleHighlightSortedColumn(_:)):
+            item.state = settings.highlightSortedColumn ? .on : .off
+        case #selector(toggleDetailsPane(_:)):
+            item.state = (settings.showPreview && settings.showPreviewDetails) ? .on : .off
+        case #selector(togglePinToolbar(_:)):
+            item.title = uiText(settings.pinToolbar ? "Unpin global toolbar" : "Pin global toolbar")
+        case #selector(selectTheme(_:)):
+            if let themeID = item.representedObject as? String {
+                item.state = settings.themeID == themeID ? .on : .off
+            }
+        case #selector(selectActivePaneColor(_:)):
+            if let raw = item.representedObject as? String {
+                item.state = settings.paneHighlight.rawValue == raw ? .on : .off
+            }
+        case #selector(increaseTextSize(_:)):
+            return settings.textSize != TextSize.allCases.last
+        case #selector(decreaseTextSize(_:)):
+            return settings.textSize != TextSize.allCases.first
+        case #selector(manageWorkspaces(_:)):
+            return !SessionCoordinator.shared.workspaces.workspaces.isEmpty
+        case #selector(removeAllFavorites(_:)):
+            return !(AppServices.shared?.favorites.favorites.isEmpty ?? true)
+        default:
+            break
         }
         return true
     }
 
     // MARK: Settings
 
-    @objc private func settingsChanged(_ note: Notification) {
+    private func settingsChanged(_ note: Notification) {
         let settings = SettingsStore.shared.settings
         let old = note.userInfo?["old"] as? AppSettings
+        window?.backgroundColor = Palette.canvas
+        rootController.view.needsDisplay = true
+        workspaceContainer?.needsDisplay = true
+
         if old?.showSidebar != settings.showSidebar {
-            Motion.animate({ sidebarItem.animator().isCollapsed = !settings.showSidebar })
+            Motion.animate({ self.sidebarItem.animator().isCollapsed = !settings.showSidebar })
         }
         if old?.showPreview != settings.showPreview {
-            Motion.animate({ previewItem.animator().isCollapsed = !settings.showPreview })
-            if settings.showPreview { preview.show(activePane.selectedURLs) }
+            if !settings.showPreview, let floating = detachedPreviewWindow {
+                detachedPreviewWindow = nil
+                floating.closeSilently()
+            }
+            if detachedPreviewWindow == nil {
+                Motion.animate({ self.previewItem.animator().isCollapsed = !settings.showPreview })
+            }
+            if settings.showPreview { pushSelectionToPreview(activePane.selectedURLs) }
         }
-        if old?.showFolderTree != settings.showFolderTree { sidebar.showsFolderTree = settings.showFolderTree }
+        if old?.showFolderTree != settings.showFolderTree {
+            sidebar.showsFolderTree = settings.showFolderTree
+        }
+        if old?.pinToolbar != settings.pinToolbar {
+            applyToolbarPinLayout(animated: true)
+        }
+        refreshToolbarState()
     }
 
     // MARK: Command routing
 
-    /// File and pane commands belong to the active pane even when focus is elsewhere in the
-    /// window (sidebar, toolbar, nothing): AppKit asks here once the chain runs out.
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        // While a text field is being edited, file commands stay off: ⌘⌫ must delete text,
-        // never move the selected files to the Trash.
-        if Self.fileCommands.contains(action) {
-            guard !(window?.firstResponder is NSText), let list = activePane.currentList else { return nil }
-            return list
+        if Self.fileCommands.contains(action) || Self.editCommands.contains(action) {
+            guard !(window?.firstResponder is NSText) else { return nil }
+            if let browser = activePane.currentSftpBrowser, browser.responds(to: action) {
+                return browser
+            }
+            if let list = activePane.currentList, list.responds(to: action) {
+                return list
+            }
+            return nil
         }
         if Self.paneCommands.contains(action) { return activePane }
         return super.supplementalTarget(forAction: action, sender: sender)
@@ -784,21 +1292,79 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     private static let fileCommands = selectors(in: FileCommands.self)
     private static let paneCommands = selectors(in: PaneCommands.self)
+    private static let editCommands: Set<Selector> = [
+        #selector(NSText.copy(_:)),
+        #selector(NSText.cut(_:)),
+        #selector(NSText.paste(_:)),
+        #selector(NSText.selectAll(_:)),
+        #selector(NSTableView.deselectAll(_:))
+    ]
 
     private static func selectors(in proto: Protocol) -> Set<Selector> {
-        var count: UInt32 = 0
-        guard let list = protocol_copyMethodDescriptionList(proto, true, true, &count) else { return [] }
-        defer { free(list) }
-        return Set((0..<Int(count)).compactMap { list[$0].name })
+        var result = Set<Selector>()
+        for required in [true, false] {
+            var count: UInt32 = 0
+            if let list = protocol_copyMethodDescriptionList(proto, required, true, &count) {
+                for i in 0..<Int(count) {
+                    if let sel = list[i].name { result.insert(sel) }
+                }
+                free(list)
+            }
+        }
+        return result
     }
 
     // MARK: Keys not on the menu
 
     override func keyDown(with event: NSEvent) {
-        // F6 / ⇧F6 move between panes (Folder Splitter for Windows habit).
-        if event.keyCode == 97 {
-            event.modifierFlags.contains(.shift) ? focusPreviousPane(nil) : focusNextPane(nil)
-            return
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch event.keyCode {
+        case 122: // F1 → Shortcuts & Help
+            if mods.isEmpty {
+                NSApp.sendAction(#selector(AppCommands.showShortcutHelp(_:)), to: nil, from: self)
+                return
+            }
+        case 97: // F6 → pane cycling / ⌃⇧F6 → focus tab bar
+            if mods == [.control, .shift] {
+                activePane.focusTabBar()
+                return
+            }
+            if mods == .shift {
+                focusPreviousPane(nil)
+                return
+            }
+            if mods.isEmpty {
+                focusNextPane(nil)
+                return
+            }
+        case 103: // ⌃⇧F11 → Pin/Unpin global toolbar
+            if mods == [.control, .shift] {
+                togglePinToolbar(nil)
+                return
+            }
+        case 116: // ⌃⇧PgUp → reorder active tab left
+            if mods == [.control, .shift] {
+                activePane.reorderActiveTab(by: -1)
+                return
+            }
+        case 121: // ⌃⇧PgDn → reorder active tab right
+            if mods == [.control, .shift] {
+                activePane.reorderActiveTab(by: 1)
+                return
+            }
+        case 96: // F5 → refresh active pane
+            if mods.isEmpty {
+                if let browser = activePane.currentSftpBrowser { browser.reload() }
+                else { activePane.currentList?.reloadPreservingState() }
+                return
+            }
+        case 118: // F4 → Edit as text (SFTP)
+            if mods.isEmpty, let browser = activePane.currentSftpBrowser {
+                browser.editServerTextFile(nil)
+                return
+            }
+        default:
+            break
         }
         super.keyDown(with: event)
     }
@@ -806,10 +1372,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     // MARK: NSWindowDelegate
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        AppServices.shared.fileOperations.undoManager
+        AppServices.shared?.fileOperations.undoManager
     }
 
     func windowWillClose(_ notification: Notification) {
+        detachedPreviewWindow?.closeSilently()
+        detachedPreviewWindow = nil
         (NSApp.delegate as? AppDelegate)?.windowWillClose(self)
     }
 
@@ -818,9 +1386,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
 
     func windowDidBecomeKey(_ notification: Notification) {
         (NSApp.delegate as? AppDelegate)?.windowBecameKey(self)
-        // Keyboard goes to the active pane's list unless something inside already has focus.
         if window?.firstResponder === window { activePane.focusList() }
-        // Every window re-evaluates, so the update card follows the front main window.
         NotificationCenter.default.post(name: .updateStateDidChange, object: nil)
     }
 }
@@ -831,6 +1397,42 @@ extension MainWindowController: NavigationHandling {
     func open(_ url: URL, disposition: OpenDisposition) {
         open(url, disposition: disposition, from: activePane)
     }
+}
+
+/// Canvas-tinted container view that repaints immediately on theme or appearance switches.
+@MainActor
+private final class ThemedCanvasView: NSView {
+    override var isOpaque: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.canvas.setFill()
+        bounds.intersection(dirtyRect).fill()
+    }
+}
+
+/// Thin transparent top-edge hover sensor that triggers `MainToolbarView` auto-reveal when unpinned.
+@MainActor
+private final class TopHoverStripView: NSView {
+    var onHoverChanged: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
+    override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
 }
 
 extension PaneLayoutPreset {
