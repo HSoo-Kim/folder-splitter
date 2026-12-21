@@ -8,6 +8,9 @@ enum ModelPath {
         if SftpPath.hasScheme(path) {
             return SftpPath.parse(path)?.description
         }
+        if path.hasPrefix("fs-archive://") || path.hasPrefix("fs-recent://") {
+            return URL(string: path) != nil ? path : nil
+        }
         guard path.hasPrefix("/") else { return nil }
         return PathText.nfc(URL(fileURLWithPath: path).standardizedFileURL.path)
     }

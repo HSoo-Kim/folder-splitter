@@ -131,12 +131,13 @@ final class FileOperationCenter: FileOperating {
             let paths = items.compactMap(LocationURL.sftpPath(from:)).filter {
                 $0.alias.caseInsensitiveCompare(srcRemote.alias) == .orderedSame
             }.map(\.path)
+            let sameServer = srcRemote.alias.caseInsensitiveCompare(dstRemote.alias) == .orderedSame
             request = SftpTransferRequest(
                 sourceAlias: srcRemote.alias,
                 sourcePaths: paths,
                 destinationAlias: dstRemote.alias,
                 destinationDirectory: dstRemote.path,
-                direction: .serverToServer
+                direction: sameServer ? .sameServerCopy : .serverToServer
             )
         } else {
             return .init()

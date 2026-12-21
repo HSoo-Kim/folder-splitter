@@ -326,15 +326,21 @@ enum MainMenu {
 
     private static func panesMenu() -> NSMenu {
         let menu = NSMenu(title: tr("Panes", "영역", "窗格", "ペイン"))
-        for (index, preset) in [PaneLayoutPreset.one, .two, .threeSideBySide, .four].enumerated() {
+        for (index, preset) in [PaneLayoutPreset.one, .two, .threeTwoLeft, .four].enumerated() {
             let entry = item(preset.title, #selector(WindowCommands.setPaneLayout(_:)), "\(index + 1)",
                              [.command, .option], tag: preset.rawValue)
             entry.image = LayoutGlyph.image(for: preset)
             menu.addItem(entry)
         }
         let more = NSMenu(title: tr("Other Layouts", "다른 레이아웃", "其他布局", "その他のレイアウト"))
-        for preset in [PaneLayoutPreset.twoStacked, .threeTwoLeft, .threeTwoTop, .threeStacked, .threeColumns] {
-            let entry = item(preset.title, #selector(WindowCommands.setPaneLayout(_:)), tag: preset.rawValue)
+        for preset in [PaneLayoutPreset.twoStacked, .threeSideBySide, .threeTwoTop, .threeStacked, .threeColumns] {
+            let entry: NSMenuItem
+            if preset == .threeSideBySide {
+                entry = item(preset.title, #selector(WindowCommands.setPaneLayout(_:)), "3",
+                             [.command, .option, .shift], tag: preset.rawValue)
+            } else {
+                entry = item(preset.title, #selector(WindowCommands.setPaneLayout(_:)), tag: preset.rawValue)
+            }
             entry.image = LayoutGlyph.image(for: preset)
             more.addItem(entry)
         }

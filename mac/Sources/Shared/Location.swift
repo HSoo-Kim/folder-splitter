@@ -171,6 +171,49 @@ enum LocationURL {
         isSFTP(url)
     }
 
+    static func isArchive(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "fs-archive"
+    }
+
+    static func isRecent(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "fs-recent"
+    }
+
+    static func isVirtual(_ url: URL) -> Bool {
+        isArchive(url) || isRecent(url)
+    }
+
+    /// Parses a virtual `fs-archive:///<encoded-archive>[#<encoded-inner>]` URL into its local
+    /// archive file URL and normalized inner path.
+    static func archiveComponents(from url: URL) -> (archive: URL, innerPath: String)? {
+        guard isArchive(url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let archivePath = PathText.nfc(components.path)
+        guard archivePath.hasPrefix("/"), !archivePath.contains("\0") else { return nil }
+        let inner = PathText.nfc(components.fragment ?? "")
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .filter { $0 != "." }
+            .joined(separator: "/")
+        return (URL(fileURLWithPath: archivePath).standardizedFileURL, inner)
+    }
+
+    /// Builds a canonical `fs-archive:///<encoded-archive>[#<encoded-inner>]` virtual URL.
+    static func archiveURL(file: URL, innerPath: String = "") -> URL {
+        let normalizedArchivePath = PathText.nfc(file.standardizedFileURL.path)
+        var components = URLComponents()
+        components.scheme = "fs-archive"
+        components.host = ""
+        components.percentEncodedPath = percentEncodePosixPath(normalizedArchivePath)
+        let normalizedInner = PathText.nfc(innerPath)
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .filter { $0 != "." }
+            .joined(separator: "/")
+        if !normalizedInner.isEmpty {
+            components.percentEncodedFragment = percentEncodePosixPath(normalizedInner)
+        }
+        return components.url ?? URL(string: "fs-archive:///")!
+    }
+
     /// Losslessly converts an `SftpPath` into a Foundation `URL`, percent-encoding path segments
     /// so literal spaces, `#`, `%`, and `?` survive `URL` transport and decode back identically.
     static func sftpURL(_ location: SftpPath) -> URL? {
@@ -208,17 +251,21 @@ enum LocationURL {
         return url
     }
 
-    /// Persisted string format: `/local/path` for local URLs (backward compatible) and literal
-    /// `sftp://Alias/exact/posix/path` for remote URLs.
+    /// Persisted string format: `/local/path` for local URLs (backward compatible), literal
+    /// `sftp://Alias/exact/posix/path` for remote URLs, and full URL string for virtual views.
     static func serialize(_ url: URL) -> String {
         if let remote = sftpPath(from: url) { return remote.description }
+        if isVirtual(url) { return url.absoluteString }
         return PathText.nfc(url.standardizedFileURL.path)
     }
 
-    /// Parses a persisted string (`/local/path` or `sftp://Alias/path`) back into a `URL`.
+    /// Parses a persisted string (`/local/path`, `sftp://Alias/path`, or virtual `fs-*://`) back into a `URL`.
     static func parse(_ string: String, isDirectory: Bool = true) -> URL? {
         if SftpPath.hasScheme(string) {
             return SftpPath.parse(string).flatMap(sftpURL(_:))
+        }
+        if string.hasPrefix("fs-archive://") || string.hasPrefix("fs-recent://") {
+            return URL(string: string)
         }
         guard string.hasPrefix("/"), !string.contains("\0") else { return nil }
         return URL(fileURLWithPath: string, isDirectory: isDirectory).standardizedFileURL
@@ -228,6 +275,17 @@ enum LocationURL {
         if let remote = sftpPath(from: url) {
             guard remote.path != "/" else { return nil }
             return sftpURL(alias: remote.alias, posixPath: SftpPath.parent(remote.path))
+        }
+        if isRecent(url) { return nil }
+        if let (archive, innerPath) = archiveComponents(from: url) {
+            if innerPath.isEmpty {
+                return archive.deletingLastPathComponent().standardizedFileURL
+            }
+            let parts = innerPath.split(separator: "/", omittingEmptySubsequences: true)
+            if parts.count <= 1 {
+                return archiveURL(file: archive, innerPath: "")
+            }
+            return archiveURL(file: archive, innerPath: parts.dropLast().joined(separator: "/"))
         }
         let std = url.standardizedFileURL
         guard std.path != "/" else { return nil }
@@ -250,7 +308,7 @@ enum LocationURL {
         return PathText.nfc(url.lastPathComponent)
     }
 
-    /// User-facing name for tabs, breadcrumbs and menus (handles server trash and batch folders).
+    /// User-facing name for tabs, breadcrumbs and menus (handles server trash, batch folders, and virtual views).
     static func displayName(of url: URL) -> String {
         if let remote = sftpPath(from: url) {
             let leaf = SftpPath.leaf(remote.path)
@@ -263,17 +321,33 @@ enum LocationURL {
             }
             return leaf
         }
+        if isRecent(url) {
+            return uiText("Recent items")
+        }
+        if let (archive, innerPath) = archiveComponents(from: url) {
+            if innerPath.isEmpty { return PathText.nfc(archive.lastPathComponent) }
+            let leaf = innerPath.split(separator: "/", omittingEmptySubsequences: true).last.map(String.init)
+            return PathText.nfc(leaf ?? archive.lastPathComponent)
+        }
         return PathText.nfc(url.lastPathComponent)
     }
 
     static func abbreviated(_ url: URL) -> String {
         if let remote = sftpPath(from: url) { return remote.description }
+        if isRecent(url) { return uiText("Recent items") }
+        if let (archive, innerPath) = archiveComponents(from: url) {
+            let base = PathText.abbreviated(archive)
+            return innerPath.isEmpty ? base : "\(base)/\(innerPath)"
+        }
         return PathText.abbreviated(url)
     }
 
     static func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
         if let a = sftpPath(from: lhs), let b = sftpPath(from: rhs) {
             return a.canonicalKey == b.canonicalKey
+        }
+        if isVirtual(lhs) || isVirtual(rhs) {
+            return lhs.absoluteString == rhs.absoluteString
         }
         guard lhs.isFileURL && rhs.isFileURL else { return false }
         return lhs.standardizedFileURL == rhs.standardizedFileURL

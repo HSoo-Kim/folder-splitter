@@ -196,6 +196,19 @@ enum SessionValidation {
         return result.sorted { $0.start < $1.start }
     }
 
+    /// Returns true only when adding `addingCount` tabs to a group currently holding `existingCount`
+    /// tabs stays within the Windows `SavedGroup.maxTabs` (12) cap.
+    static func canAddTabsToGroup(existingCount: Int, addingCount: Int) -> Bool {
+        existingCount >= 0 && addingCount >= 0 && (existingCount + addingCount) <= SavedGroup.maxTabs
+    }
+
+    /// Clears a stale `savedID` (e.g. when restoring a closed group whose saved copy was deleted
+    /// while closed, or when another open pane already owns the single live link).
+    static func liveSavedID(_ savedID: UUID?, existingSavedIDs: Set<UUID>, alreadyLiveElsewhere: Bool = false) -> UUID? {
+        guard let savedID, !alreadyLiveElsewhere, existingSavedIDs.contains(savedID) else { return nil }
+        return savedID
+    }
+
     static func savedGroups(_ source: [SavedGroup]) -> [SavedGroup] {
         var result: [SavedGroup] = []
         var seenIDs = Set<UUID>()

@@ -69,6 +69,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         let active = activePaneID
         paneMRU = [active] + paneOrder.filter { $0 != active }
         super.init(window: window)
+        window.onKeyEquivalent = { [weak self] event in
+            self?.handleWindowKeyEquivalent(event) ?? false
+        }
         for pane in panes.values { pane.windowController = self }
         window.delegate = self
         buildContent()
@@ -502,26 +505,83 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     }
 
     private func openSavedGroup(_ saved: SavedGroup, inNewWindow: Bool) {
+        let appDelegate = NSApp.delegate as? AppDelegate
+        let existingLive = appDelegate?.findLiveSavedGroup(id: saved.id)
+
         if inNewWindow {
             let urls = saved.paths.compactMap { LocationURL.parse($0, isDirectory: true) }
             guard !urls.isEmpty else { return }
             let groupID = UUID()
             let tabs = urls.map { TabState(folder: $0, groupID: groupID) }
+            // Single live-link invariant: if another window/pane already holds the live link,
+            // open the new window's copy unlinked so two windows never fight over SavedGroupStore.
+            let linkedID: UUID? = existingLive == nil ? saved.id : nil
             let snap = TabGroupSnapshot(id: groupID, name: saved.name, color: saved.color,
-                                        savedID: saved.id, isCollapsed: false, start: 0, count: tabs.count)
-            (NSApp.delegate as? AppDelegate)?.openWindow(with: tabs, group: snap)
+                                        savedID: linkedID, isCollapsed: false, start: 0, count: tabs.count)
+            appDelegate?.openWindow(with: tabs, group: snap)
             return
         }
-        // Focus already-open linked group in any visible pane first.
-        for pane in visiblePanes {
-            if pane.focusSavedGroup(id: saved.id) {
-                activatePane(pane)
-                pane.focusList()
+
+        // Search all visible panes, hidden panes, and other open windows for an existing live link.
+        if let (ownerWindow, ownerPane) = existingLive {
+            ownerWindow.window?.makeKeyAndOrderFront(nil)
+            if ownerWindow.layout.panes.contains(ownerPane.id) {
+                ownerWindow.activatePane(ownerPane)
+                _ = ownerPane.focusSavedGroup(id: saved.id)
+                ownerPane.focusList()
                 return
             }
+            // Existing linked group sits in a hidden pane of `ownerWindow`: move it into the active
+            // visible pane if it fits, otherwise expand layout so the hidden pane is visible.
+            if let groupID = ownerPane.tabGroupID(forSavedID: saved.id),
+               let detached = ownerPane.detachGroup(groupID) {
+                if ownerWindow.activePane.insertGroup(detached.group, tabs: detached.tabs, at: nil) {
+                    ownerWindow.activatePane(ownerWindow.activePane)
+                    _ = ownerWindow.activePane.focusSavedGroup(id: saved.id)
+                    ownerWindow.activePane.focusList()
+                    return
+                }
+                _ = ownerPane.insertGroup(detached.group, tabs: detached.tabs, at: nil)
+            }
+            ownerWindow.revealHiddenPane(ownerPane)
+            _ = ownerPane.focusSavedGroup(id: saved.id)
+            ownerPane.focusList()
+            return
         }
-        activePane.openSavedGroup(saved)
+
+        activePane.openSavedGroup(saved, linked: true)
         activePane.focusList()
+    }
+
+    private func revealHiddenPane(_ pane: PaneController) {
+        guard !layout.panes.contains(pane.id) else {
+            activatePane(pane)
+            return
+        }
+        let targetCount = min(Self.maxPanes, max(visiblePaneCount + 1, (paneOrder.firstIndex(of: pane.id) ?? 0) + 1))
+        let shape: LayoutShape
+        switch targetCount {
+        case 2: shape = .two
+        case 3: shape = .threeTwoLeft
+        default: shape = .four
+        }
+        var chosen = layout.panes
+        if !chosen.contains(pane.id) {
+            if chosen.count >= shape.paneCount {
+                chosen[chosen.count - 1] = pane.id
+            } else {
+                chosen.append(pane.id)
+            }
+        }
+        for id in paneOrder where chosen.count < shape.paneCount && !chosen.contains(id) {
+            chosen.append(id)
+        }
+        let ordered = paneOrder.filter { chosen.contains($0) }
+        layout = PaneLayoutTree.preset(shape, panes: ordered)
+        closeHistory.discardPaneRecords()
+        activatePane(pane, force: true)
+        applyLayout(animated: true)
+        refreshReopenStates()
     }
 
     private func openServer(_ profile: SftpProfile, disposition: OpenDisposition) {
@@ -756,8 +816,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         case .group(let paneID, let groupSnap, let tabSnaps, let selectedMember):
             let target = panes[paneID].flatMap { layout.panes.contains($0.id) ? $0 : nil } ?? activePane
             activatePane(target)
+            let existingIDs = Set((AppServices.shared?.savedGroups?.groups ?? []).map(\.id))
+            let alreadyLiveElsewhere = groupSnap.savedID.flatMap {
+                (NSApp.delegate as? AppDelegate)?.findLiveSavedGroup(id: $0)
+            } != nil
+            let resolvedSavedID = SessionValidation.liveSavedID(
+                groupSnap.savedID,
+                existingSavedIDs: existingIDs,
+                alreadyLiveElsewhere: alreadyLiveElsewhere
+            )
             let restoredGroup = PaneTabGroup(id: groupSnap.id, name: groupSnap.name, color: groupSnap.color,
-                                             savedID: groupSnap.savedID, isCollapsed: false)
+                                             savedID: resolvedSavedID, isCollapsed: false)
             let restoredTabs = tabSnaps.map { TabState(snapshot: $0, groupID: restoredGroup.id) }
             target.insertGroup(restoredGroup, tabs: restoredTabs, at: groupSnap.start, selectingMember: selectedMember)
         case .pane(let snapshot, let before, let after):
@@ -828,6 +897,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             target.tabBar(target.tabBar, didMove: allIDs, to: destination, joinGroup: groupID)
             return true
         }
+        guard target.tabs.count + allIDs.count <= PaneController.tabLimit else {
+            showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
+                          "每个窗格最多可打开 32 个标签页。", "1 つのペインには最大 32 個のタブを開けます。"))
+            NSSound.beep()
+            return false
+        }
+        if let groupID, !target.canAddToGroup(groupID, adding: allIDs.count) {
+            showNotice(uiText("A group holds up to 12 tabs."))
+            NSSound.beep()
+            return false
+        }
         let detached = source.detachTabs(allIDs)
         guard !detached.isEmpty else { return false }
         target.insert(detached, at: index, joinGroup: groupID)
@@ -866,6 +946,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         }
         created.insert(detached, at: nil)
         activatePane(created)
+    }
+
+    func moveTabsDisabledReason(_ tabIDs: [UUID], from source: PaneController, toPaneNumber paneNumber: Int) -> String? {
+        if paneNumber == source.number {
+            return tr("Current pane", "현재 영역", "当前窗格", "現在のペイン")
+        }
+        let visible = visiblePanes
+        guard paneNumber >= 1, paneNumber <= visible.count else {
+            return tr("Pane \(paneNumber) isn't open", "영역 \(paneNumber)이(가) 열려 있지 않음",
+                      "窗格 \(paneNumber) 未打开", "ペイン \(paneNumber) は開いていません")
+        }
+        let target = visible[paneNumber - 1]
+        if target.tabs.count + tabIDs.count > PaneController.tabLimit {
+            return tr("Tab limit reached", "탭 제한 도달", "已达到标签页上限", "タブの上限に達しています")
+        }
+        return nil
+    }
+
+    func moveTabs(_ tabIDs: [UUID], from source: PaneController, toPaneNumber paneNumber: Int) {
+        let visible = visiblePanes
+        guard paneNumber >= 1, paneNumber <= visible.count else { return }
+        let target = visible[paneNumber - 1]
+        guard target !== source, target.tabs.count + tabIDs.count <= PaneController.tabLimit else {
+            showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
+                          "每个窗格最多可打开 32 个标签页。", "1 つのペインには最大 32 個のタブを開けます。"))
+            NSSound.beep()
+            return
+        }
+        let detached = source.detachTabs(tabIDs)
+        guard !detached.isEmpty else { return }
+        target.insert(detached, at: nil)
+        activatePane(target)
     }
 
     func moveGroupDisabledReason(_ groupID: UUID, from source: PaneController, toPaneNumber paneNumber: Int) -> String? {
@@ -940,7 +1052,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
     // MARK: Compare
 
     func compare(from pane: PaneController) {
-        guard let window, let left = pane.currentFolder, let other = otherPane(of: pane), let right = other.currentFolder else { return }
+        guard let window,
+              let left = pane.currentFolder, (LocationURL.isLocal(left) || LocationURL.isSFTP(left)),
+              let other = otherPane(of: pane),
+              let right = other.currentFolder, (LocationURL.isLocal(right) || LocationURL.isSFTP(right)) else { return }
         CompareSheetController.present(
             left: left,
             right: right,
@@ -1323,58 +1438,98 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
         return result
     }
 
-    // MARK: Keys not on the menu
+    // MARK: Keys not on the menu (intercepted via MainWindow.performKeyEquivalent)
 
-    override func keyDown(with event: NSEvent) {
+    func handleWindowKeyEquivalent(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let isEditingText = window?.firstResponder is NSText
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+
         switch event.keyCode {
         case 122: // F1 → Shortcuts & Help
             if mods.isEmpty {
                 NSApp.sendAction(#selector(AppCommands.showShortcutHelp(_:)), to: nil, from: self)
-                return
+                return true
             }
         case 97: // F6 → pane cycling / ⌃⇧F6 → focus tab bar
             if mods == [.control, .shift] {
                 activePane.focusTabBar()
-                return
+                return true
             }
             if mods == .shift {
                 focusPreviousPane(nil)
-                return
+                return true
             }
             if mods.isEmpty {
                 focusNextPane(nil)
-                return
+                return true
             }
         case 103: // ⌃⇧F11 → Pin/Unpin global toolbar
             if mods == [.control, .shift] {
                 togglePinToolbar(nil)
-                return
+                return true
             }
         case 116: // ⌃⇧PgUp → reorder active tab left
             if mods == [.control, .shift] {
                 activePane.reorderActiveTab(by: -1)
-                return
+                return true
             }
         case 121: // ⌃⇧PgDn → reorder active tab right
             if mods == [.control, .shift] {
                 activePane.reorderActiveTab(by: 1)
-                return
+                return true
             }
         case 96: // F5 → refresh active pane
-            if mods.isEmpty {
+            if mods.isEmpty && !isEditingText {
                 if let browser = activePane.currentSftpBrowser { browser.reload() }
                 else { activePane.currentList?.reloadPreservingState() }
-                return
+                return true
             }
         case 118: // F4 → Edit as text (SFTP)
-            if mods.isEmpty, let browser = activePane.currentSftpBrowser {
+            if mods.isEmpty && !isEditingText, let browser = activePane.currentSftpBrowser {
                 browser.editServerTextFile(nil)
-                return
+                return true
+            }
+        case 33: // ⇧⌘[ → previous tab
+            if mods == [.command, .shift] {
+                activePane.selectPreviousTab(nil)
+                return true
+            }
+        case 30: // ⇧⌘] → next tab
+            if mods == [.command, .shift] {
+                activePane.selectNextTab(nil)
+                return true
+            }
+        case 35: // ⌥P → toggle preview pane (guarded when editing text)
+            if mods == .option && !isEditingText {
+                togglePreview(nil)
+                return true
+            }
+        case 40: // ⌃K → SFTP servers menu (guarded when editing text)
+            if mods == .control && !isEditingText {
+                activePane.openSftpServers(nil)
+                return true
             }
         default:
             break
         }
+
+        // Character fallback for non-US keyboard layouts on ⇧⌘[ / ⇧⌘]
+        if mods == [.command, .shift] {
+            if chars == "[" || chars == "{" {
+                activePane.selectPreviousTab(nil)
+                return true
+            }
+            if chars == "]" || chars == "}" {
+                activePane.selectNextTab(nil)
+                return true
+            }
+        }
+        return false
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if handleWindowKeyEquivalent(event) { return }
         super.keyDown(with: event)
     }
 

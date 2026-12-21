@@ -21,7 +21,7 @@ run_suite() {   # run_suite <dirs…>
     "${SWIFTC[@]}" -Onone -g -parse-as-library -enable-testing \
         -F "$TESTING_FRAMEWORKS" -Xlinker -rpath -Xlinker "$TESTING_FRAMEWORKS" \
         -plugin-path "$TESTING_PLUGINS" \
-        -module-name FolderSplitterTests -o "$out/run" "${files[@]}"
+        -module-name FolderSplitterTests -o "$out/run" "${files[@]}" || return 1
     "$out/run" ${runner_args[@]+"${runner_args[@]}"}
 }
 

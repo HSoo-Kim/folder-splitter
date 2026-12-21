@@ -11,6 +11,9 @@ enum LocationResolver {
     }
 
     static func resolve(_ url: URL) async -> Target {
+        if ArchiveReader.isArchiveLocation(url) || RecentItemsReader.isRecentLocation(url) {
+            return Target(folder: url, selection: [])
+        }
         if let remote = LocationURL.sftpPath(from: url) {
             return await resolveRemote(url, remote: remote)
         }
@@ -34,6 +37,9 @@ enum LocationResolver {
 
     /// Synchronous variant for background contexts. Touches the disk for local URLs only.
     static func resolveNow(_ url: URL) -> Target {
+        if ArchiveReader.isArchiveLocation(url) || RecentItemsReader.isRecentLocation(url) {
+            return Target(folder: url, selection: [])
+        }
         if LocationURL.isSFTP(url) {
             return Target(folder: LocationURL.normalize(url), selection: [])
         }

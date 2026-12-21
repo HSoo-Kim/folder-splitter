@@ -41,6 +41,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     private var commandBarHeight: NSLayoutConstraint?
     private var statusHeight: NSLayoutConstraint?
+    private weak var activeFilterPopover: FilterPopoverController?
     private var comparisonColumnsEnabled = false
     private var isSyncingSavedGroups = false
     private var isApplyingTabNavigation = false
@@ -115,8 +116,13 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         return currentList?.selectedURLs ?? []
     }
     var openFolders: [URL] { tabs.compactMap(\.folder) }
-    var openLocalFolders: [URL] { tabs.compactMap { $0.isRemote ? nil : $0.folder } }
+    var openLocalFolders: [URL] { tabs.compactMap { $0.folder.flatMap { LocationURL.isLocal($0) ? $0 : nil } } }
     var pinnedCount: Int { tabs.prefix(while: \.isPinned).count }
+
+    private static func isComparableLocation(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return LocationURL.isLocal(url) || LocationURL.isSFTP(url)
+    }
 
     // MARK: View
 
@@ -334,7 +340,8 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     @discardableResult
     func addTab(folder: URL?, selecting: [URL] = [], activate: Bool = true, at index: Int? = nil,
-                id: UUID = UUID(), history: TabSnapshot? = nil, groupID: UUID? = nil) -> TabState? {
+                id: UUID = UUID(), history: TabSnapshot? = nil, groupID: UUID? = nil,
+                expandGroup: Bool = true) -> TabState? {
         guard tabs.count < Self.tabLimit else {
             windowController?.showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
                                             "每个窗格最多可打开 32 个标签页。", "1 つのペインには最大 32 個のタブを開けます。"))
@@ -342,6 +349,10 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             return nil
         }
         let validGroup = groupID.flatMap { gid in tabGroups.contains { $0.id == gid } ? gid : nil }
+        if let validGroup, !canAddToGroup(validGroup, adding: 1) {
+            showGroupFullNotice()
+            return nil
+        }
         let tab = history.map { TabState(snapshot: $0, groupID: validGroup) }
             ?? TabState(id: id, folder: folder, groupID: validGroup)
 
@@ -357,13 +368,15 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         let maxPos = tab.isPinned ? pinnedCount : tabs.count
         let position = min(max(rawPos, minPos), maxPos)
         tabs.insert(tab, at: position)
-        if let validGroup {
+        let targetCollapsed = validGroup.flatMap { gid in tabGroups.first { $0.id == gid }?.isCollapsed } ?? false
+        if let validGroup, expandGroup {
             expandGroupIfNeeded(validGroup)
         }
         normalizeTabOrderAndGroups()
         syncLinkedSavedGroups()
 
-        if activate || selectedTabID == nil {
+        let shouldSelect = (activate && !(targetCollapsed && !expandGroup)) || selectedTabID == nil
+        if shouldSelect {
             selectedTabID = tab.id
             selectedTabIDs = [tab.id]
             refreshTabs(animated: true)
@@ -372,7 +385,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         } else {
             refreshTabs(animated: true)
         }
-        if let folder = tab.folder, history == nil { AppServices.shared?.history.recordVisit(folder) }
+        if let folder = tab.folder, history == nil, !LocationURL.isVirtual(folder) {
+            AppServices.shared?.history.recordVisit(folder)
+        }
         windowController?.paneDidChange(self)
         return tab
     }
@@ -458,24 +473,35 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             NSSound.beep()
             return
         }
-        let validGroup = groupID.flatMap { gid in tabGroups.contains { $0.id == gid } ? gid : nil }
+        var validGroup = groupID.flatMap { gid in tabGroups.contains { $0.id == gid } ? gid : nil }
+        if let gid = validGroup, !canAddToGroup(gid, adding: incoming.count) {
+            showGroupFullNotice()
+            validGroup = nil
+        }
+        let oldPinnedCount = pinnedCount
+        let dropIndex = min(max(index ?? tabs.count, 0), tabs.count)
+        let joiningCollapsed = validGroup.flatMap { gid in tabGroups.first { $0.id == gid }?.isCollapsed } ?? false
         for tab in incoming {
             tab.detachControllers()
-            if tab.isPinned {
-                tab.groupID = nil
-            } else {
+            if validGroup != nil {
+                tab.isPinned = false
                 tab.groupID = validGroup
+            } else {
+                tab.isPinned = tab.isPinned || dropIndex < oldPinnedCount
+                tab.groupID = nil
             }
         }
-        let position = min(max(index ?? tabs.count, 0), tabs.count)
-        tabs.insert(contentsOf: incoming, at: position)
-        if let validGroup { expandGroupIfNeeded(validGroup) }
+        tabs.insert(contentsOf: incoming, at: dropIndex)
         normalizeTabOrderAndGroups()
         syncLinkedSavedGroups()
-        selectedTabID = incoming[0].id
-        selectedTabIDs = Set(incoming.map(\.id))
-        refreshTabs(animated: true)
-        showSelectedTab()
+        if !joiningCollapsed || selectedTabID == nil {
+            selectedTabID = incoming[0].id
+            selectedTabIDs = Set(incoming.map(\.id))
+            refreshTabs(animated: true)
+            showSelectedTab()
+        } else {
+            refreshTabs(animated: true)
+        }
         windowController?.paneDidChange(self)
     }
 
@@ -483,7 +509,14 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     @discardableResult
     func insertGroup(_ group: PaneTabGroup, tabs incoming: [TabState], at index: Int? = nil,
                      selectingMember: Int = 0) -> Bool {
-        guard !incoming.isEmpty, tabs.count + incoming.count <= Self.tabLimit else {
+        guard !incoming.isEmpty else { return false }
+        guard incoming.count <= SavedGroup.maxTabs else {
+            showGroupFullNotice()
+            return false
+        }
+        guard tabs.count + incoming.count <= Self.tabLimit else {
+            windowController?.showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
+                                            "每个窗格最多可打开 32 个标签页。", "1 つのペインには最大 32 個のタブを開けます。"))
             NSSound.beep()
             return false
         }
@@ -513,6 +546,14 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         return true
     }
 
+    func hasSavedGroup(id savedGroupID: UUID) -> Bool {
+        tabGroups.contains { $0.savedID == savedGroupID }
+    }
+
+    func tabGroupID(forSavedID savedGroupID: UUID) -> UUID? {
+        tabGroups.first { $0.savedID == savedGroupID }?.id
+    }
+
     /// Focuses an already-open group linked to `savedGroupID` if present in this pane.
     @discardableResult
     func focusSavedGroup(id savedGroupID: UUID) -> Bool {
@@ -526,10 +567,10 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         return false
     }
 
-    /// Opens a `SavedGroup` as a linked tab group in this pane.
-    func openSavedGroup(_ saved: SavedGroup) {
-        if focusSavedGroup(id: saved.id) { return }
-        let urls = saved.paths.compactMap { LocationURL.parse($0, isDirectory: true) }
+    /// Opens a `SavedGroup` as a (linked or unlinked) tab group in this pane.
+    func openSavedGroup(_ saved: SavedGroup, linked: Bool = true) {
+        if linked && focusSavedGroup(id: saved.id) { return }
+        let urls = Array(saved.paths.compactMap { LocationURL.parse($0, isDirectory: true) }.prefix(SavedGroup.maxTabs))
         guard !urls.isEmpty else { return }
         guard tabs.count + urls.count <= Self.tabLimit else {
             windowController?.showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
@@ -538,7 +579,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             return
         }
         let group = PaneTabGroup(id: UUID(), name: saved.name, color: saved.color,
-                                 savedID: saved.id, isCollapsed: false)
+                                 savedID: linked ? saved.id : nil, isCollapsed: false)
         let newTabs = urls.map { TabState(folder: $0, groupID: group.id) }
         insertGroup(group, tabs: newTabs, at: tabs.count, selectingMember: 0)
     }
@@ -599,32 +640,63 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         if tabs.isEmpty { view.window?.makeFirstResponder(view) }
     }
 
-    /// Reorders the active tab left or right by `delta` (`⌃⇧PgUp`/`PgDn`), crossing group boundaries.
+    /// Reorders the active tab left or right by `delta` (`⌃⇧PgUp`/`PgDn`), pausing at group
+    /// boundaries and allowing exit even at strip edges (matches Windows `ExplorerPane.TabReorder.cs:182`).
     func reorderActiveTab(by delta: Int) {
-        guard let activeID = selectedTabID, let index = tabs.firstIndex(where: { $0.id == activeID }) else { return }
+        guard delta != 0, let activeID = selectedTabID,
+              let index = tabs.firstIndex(where: { $0.id == activeID }) else { return }
+        let step = delta > 0 ? 1 : -1
         let tab = tabs[index]
-        let target = index + delta
-        guard tabs.indices.contains(target) else { return }
-        if tab.isPinned {
-            guard tabs[target].isPinned else { return }
-            tabs.swapAt(index, target)
-        } else {
-            guard !tabs[target].isPinned else { return }
-            let targetGroup = tabs[target].groupID
-            if tab.groupID != targetGroup {
-                // Step out of or into the adjacent group cleanly.
-                if tab.groupID != nil && targetGroup == nil {
-                    tab.groupID = nil
-                } else {
-                    tab.groupID = targetGroup
-                }
-            }
-            tabs.swapAt(index, target)
+        let adjacent = index + step
+
+        // Leaving a group crosses its chip/underline boundary in place (even at index 0 or last).
+        if !tab.isPinned, let currentGroup = tab.groupID,
+           (!tabs.indices.contains(adjacent) || tabs[adjacent].isPinned || tabs[adjacent].groupID != currentGroup) {
+            tab.groupID = nil
             normalizeTabOrderAndGroups()
+            syncLinkedSavedGroups()
+            refreshTabs(animated: true)
+            windowController?.paneDidChange(self)
+            return
         }
+
+        guard tabs.indices.contains(adjacent) else { return }
+
+        // Entering an adjacent group pauses at its boundary (joining it) rather than jumping past.
+        if tab.groupID == nil, !tabs[adjacent].isPinned, let nextGroup = tabs[adjacent].groupID {
+            guard canAddToGroup(nextGroup, adding: 1) else {
+                showGroupFullNotice()
+                return
+            }
+            tab.isPinned = false
+            tab.groupID = nextGroup
+            expandGroupIfNeeded(nextGroup)
+        } else {
+            guard tab.isPinned == tabs[adjacent].isPinned else { return }
+            let moved = tabs.remove(at: index)
+            tabs.insert(moved, at: adjacent)
+        }
+
+        normalizeTabOrderAndGroups()
         syncLinkedSavedGroups()
         refreshTabs(animated: true)
         windowController?.paneDidChange(self)
+    }
+
+    func groupMemberCount(_ groupID: UUID, excluding excludedIDs: Set<UUID> = []) -> Int {
+        tabs.filter { !$0.isPinned && $0.groupID == groupID && !excludedIDs.contains($0.id) }.count
+    }
+
+    func canAddToGroup(_ groupID: UUID, adding count: Int, excluding excludedIDs: Set<UUID> = []) -> Bool {
+        SessionValidation.canAddTabsToGroup(
+            existingCount: groupMemberCount(groupID, excluding: excludedIDs),
+            addingCount: count
+        )
+    }
+
+    private func showGroupFullNotice() {
+        windowController?.showNotice(uiText("A group holds up to 12 tabs."))
+        NSSound.beep()
     }
 
     func focusTabBar() {
@@ -716,11 +788,18 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     private func createGroup(with tabIDs: [UUID], name: String = "", color: TabGroupColor? = nil) {
         let idSet = Set(tabIDs)
-        let candidates = tabs.filter { idSet.contains($0.id) && !$0.isPinned }
+        let candidates = tabs.filter { idSet.contains($0.id) }
         guard !candidates.isEmpty else { return }
+        guard candidates.count <= SavedGroup.maxTabs else {
+            showGroupFullNotice()
+            return
+        }
         let chosenColor = color ?? nextDefaultGroupColor()
         let group = PaneTabGroup(id: UUID(), name: name, color: chosenColor, savedID: nil, isCollapsed: false)
-        for tab in candidates { tab.groupID = group.id }
+        for tab in candidates {
+            tab.isPinned = false
+            tab.groupID = group.id
+        }
         tabGroups.append(group)
         normalizeTabOrderAndGroups()
         syncLinkedSavedGroups()
@@ -780,6 +859,21 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     private func loadIcon(for tab: TabState) {
         guard let folder = tab.folder else { return }
+        if RecentItemsReader.isRecentLocation(folder) {
+            let icon = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+            icon?.size = NSSize(width: 16, height: 16)
+            tab.icon = icon
+            tab.resolvedTitle = uiText("Recent items")
+            return
+        }
+        if let (_, innerPath) = ArchiveReader.parse(folder) {
+            let symbol = innerPath.isEmpty ? "doc.zipper" : "folder"
+            let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            icon?.size = NSSize(width: 16, height: 16)
+            tab.icon = icon
+            tab.resolvedTitle = ArchiveReader.displayName(of: folder)
+            return
+        }
         if let remote = LocationURL.sftpPath(from: folder) {
             tab.icon = ServerIconRenderer.icon(for: remote.alias, size: 16)
             return
@@ -911,7 +1005,13 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         navigation.isRemote = false
         navigation.canGoBack = tab.canGoBack
         navigation.canGoForward = tab.canGoForward
-        navigation.canGoUp = folder.path != "/"
+        if RecentItemsReader.isRecentLocation(folder) {
+            navigation.canGoUp = false
+        } else if ArchiveReader.isArchiveLocation(folder) {
+            navigation.canGoUp = ArchiveReader.parent(of: folder) != nil
+        } else {
+            navigation.canGoUp = folder.path != "/"
+        }
         refreshCommandBars()
         updateStatus()
         windowController?.paneContentDidChange(self)
@@ -975,14 +1075,17 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
                 copyTargetPath: targetPath,
                 filterText: browser.filterText,
                 canUndoClose: canUndo,
-                canRedoClose: canRedo
+                canRedoClose: canRedo,
+                canCompare: Self.isComparableLocation(currentFolder) && Self.isComparableLocation(otherPaneFolder)
             )
             serverCommandBar.apply(state)
+            serverCommandBar.canCompare = Self.isComparableLocation(currentFolder) && Self.isComparableLocation(otherPaneFolder)
             return
         }
 
         let list = currentList
         let canPasteLocal: Bool = {
+            if list?.isVirtualView == true { return false }
             let pb = NSPasteboard.general
             if pb.data(forType: .folderSplitterRemoteItems) != nil { return true }
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
@@ -1000,7 +1103,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             groupBy: list?.viewSettings.groupBy ?? settings.defaultView.groupBy,
             viewMode: list?.viewSettings.viewMode ?? settings.defaultView.viewMode,
             filterText: list?.filterText ?? "",
-            canCompare: currentFolder != nil && otherPaneFolder != nil,
+            canCompare: Self.isComparableLocation(currentFolder) && Self.isComparableLocation(otherPaneFolder),
             canUndoClose: canUndo,
             canRedoClose: canRedo,
             isDetailsPaneShown: settings.showPreview && settings.showPreviewDetails
@@ -1017,7 +1120,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             return
         }
         tab.navigate(to: folder)
-        AppServices.shared?.history.recordVisit(folder)
+        if !LocationURL.isVirtual(folder) {
+            AppServices.shared?.history.recordVisit(folder)
+        }
         syncLinkedSavedGroups()
         refreshTabs(animated: false)
         showSelectedTab(selecting: selecting)
@@ -1127,13 +1232,39 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
                     self?.includeFolderInServerSearch(nil)
                 })
             }
-            if otherPaneFolder != nil {
+            if Self.isComparableLocation(currentFolder) && Self.isComparableLocation(otherPaneFolder) {
                 menu.addItem(.separator())
                 menu.addItem(ClosureMenuItem(title: uiText("Compare with the other pane")) { [weak self] in
                     self?.comparePanes(nil)
                 })
             }
         } else {
+            let folder = currentFolder
+            let list = currentList
+            let isVirtual = list?.isVirtualView == true
+            let isArchive = list?.isArchiveView == true
+            let hasSelection = !(list?.selectedURLs.isEmpty ?? true)
+            let otherFolder = otherPaneFolder
+            let canTransferOther = hasSelection && Self.isComparableLocation(otherFolder)
+
+            let refreshItem = ClosureMenuItem(title: uiText("Refresh")) { [weak self] in
+                self?.refreshActiveView()
+            }
+            refreshItem.isEnabled = list != nil
+            menu.addItem(refreshItem)
+
+            menu.addItem(ClosureMenuItem(title: tr("Choose folder…", "폴더 선택…", "选择文件夹…", "フォルダーを選択…")) { [weak self] in
+                self?.chooseFolder(nil)
+            })
+
+            let filterItem = ClosureMenuItem(title: uiText("Filter this folder")) { [weak self] in
+                self?.focusFilter(nil)
+            }
+            filterItem.isEnabled = list != nil
+            menu.addItem(filterItem)
+
+            menu.addItem(.separator())
+
             let cmdToggle = ClosureMenuItem(title: uiText("Show command bar")) {
                 SettingsStore.shared.update { $0.showCommandBar.toggle() }
             }
@@ -1141,7 +1272,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             menu.addItem(cmdToggle)
 
             let sortItem = NSMenuItem(title: uiText("Sort"), action: nil, keyEquivalent: "")
-            let vs = currentList?.viewSettings ?? settings.defaultView
+            let vs = list?.viewSettings ?? settings.defaultView
             sortItem.submenu = CommandBarView.buildSortMenu(
                 currentKey: vs.sortKey,
                 ascending: vs.ascending,
@@ -1153,7 +1284,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
             let viewItem = NSMenuItem(title: uiText("View"), action: nil, keyEquivalent: "")
             viewItem.submenu = CommandBarView.buildViewMenu(
-                hasView: currentList != nil,
+                hasView: list != nil,
                 currentViewMode: vs.viewMode,
                 isDetailsPaneShown: settings.showPreview && settings.showPreviewDetails,
                 onViewMode: { [weak self] mode in self?.applyViewMode(mode) },
@@ -1173,11 +1304,102 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             menu.addItem(viewItem)
 
             menu.addItem(.separator())
+
+            let newFolderItem = ClosureMenuItem(title: uiText("New folder")) { [weak self] in
+                guard let self else { return }
+                self.activate()
+                self.focusList()
+                self.currentList?.newFolder(nil)
+            }
+            newFolderItem.isEnabled = list != nil && !isVirtual
+            menu.addItem(newFolderItem)
+
+            if list?.selectedArchiveURL != nil {
+                menu.addItem(ClosureMenuItem(title: uiText("Extract all") + "…") { [weak self] in
+                    guard let self else { return }
+                    self.activate()
+                    self.focusList()
+                    self.currentList?.extractArchive(nil)
+                })
+            }
+
+            let favItem = ClosureMenuItem(title: uiText("Add to favorites")) { [weak self] in
+                self?.addToSidebar(nil)
+            }
+            favItem.isEnabled = folder.map(LocationURL.isLocal(_:)) == true
+            menu.addItem(favItem)
+
+            let copyFolderItem = ClosureMenuItem(title: tr("Copy folder path", "폴더 경로 복사", "复制文件夹路径", "フォルダーパスをコピー")) { [weak self] in
+                guard let folder = self?.currentFolder else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(LocationURL.abbreviated(folder), forType: .string)
+            }
+            copyFolderItem.isEnabled = folder != nil
+            menu.addItem(copyFolderItem)
+
+            let copySelItem = ClosureMenuItem(title: tr("Copy selection path", "선택 항목 경로 복사", "复制所选路径", "選択項目のパスをコピー")) { [weak self] in
+                self?.currentList?.copyPath(nil)
+            }
+            copySelItem.isEnabled = hasSelection
+            menu.addItem(copySelItem)
+
+            let finderItem = ClosureMenuItem(title: uiText("Show in Finder")) { [weak self] in
+                guard let self, let folder = self.currentFolder else { return }
+                if let (archive, _) = ArchiveReader.parse(folder) {
+                    FinderBridge.reveal([archive])
+                } else if LocationURL.isLocal(folder) {
+                    FinderBridge.open(folder)
+                }
+            }
+            finderItem.isEnabled = folder.map { LocationURL.isLocal($0) || ArchiveReader.isArchiveLocation($0) } == true
+            menu.addItem(finderItem)
+
+            let termItem = ClosureMenuItem(title: uiText("Open in Terminal")) { [weak self] in
+                self?.currentList?.openTerminalHere(nil)
+            }
+            termItem.isEnabled = folder.map { LocationURL.isLocal($0) || ArchiveReader.isArchiveLocation($0) } == true
+            menu.addItem(termItem)
+
+            menu.addItem(.separator())
+
+            let openOtherItem = ClosureMenuItem(title: tr("Open in Other Pane", "다른 영역에서 열기", "在其他窗格中打开", "他のペインで開く")) { [weak self] in
+                self?.openFolderInOtherPane(nil)
+            }
+            openOtherItem.isEnabled = folder != nil
+            menu.addItem(openOtherItem)
+
+            let copyOtherItem = ClosureMenuItem(title: tr("Copy to Other Pane", "다른 영역으로 복사", "复制到其他窗格", "他のペインへコピー")) { [weak self] in
+                self?.currentList?.copyToOtherPane(nil)
+            }
+            copyOtherItem.isEnabled = canTransferOther
+            menu.addItem(copyOtherItem)
+
+            let moveOtherItem = ClosureMenuItem(title: tr("Move to Other Pane", "다른 영역으로 이동", "移动到其他窗格", "他のペインへ移動")) { [weak self] in
+                self?.currentList?.moveToOtherPane(nil)
+            }
+            moveOtherItem.isEnabled = canTransferOther && !isArchive
+            menu.addItem(moveOtherItem)
+
             let compare = ClosureMenuItem(title: uiText("Compare with the other pane")) { [weak self] in
                 self?.comparePanes(nil)
             }
-            compare.isEnabled = currentFolder != nil && otherPaneFolder != nil
+            compare.isEnabled = Self.isComparableLocation(folder) && Self.isComparableLocation(otherFolder)
             menu.addItem(compare)
+
+            menu.addItem(.separator())
+
+            let undoCloseItem = ClosureMenuItem(title: uiText("Undo tab close in this pane")) { [weak self] in
+                self?.undoClosedTabInPane(nil)
+            }
+            undoCloseItem.isEnabled = windowController?.canUndoClosedTab(in: id) ?? false
+            menu.addItem(undoCloseItem)
+
+            let redoCloseItem = ClosureMenuItem(title: uiText("Redo tab close in this pane")) { [weak self] in
+                self?.redoClosedTabInPane(nil)
+            }
+            redoCloseItem.isEnabled = windowController?.canRedoClosedTab(in: id) ?? false
+            menu.addItem(redoCloseItem)
+
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem(title: uiText("SFTP servers") + "…") { [weak self] in
                 self?.openSftpServers(nil)
@@ -1283,13 +1505,17 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         }
 
         let availableText: String
-        if let available = availableBytes[folder.path]?.bytes {
-            availableText = tr("\(Format.bytes(available)) available", "\(Format.bytes(available)) 사용 가능",
-                               "可用 \(Format.bytes(available))", "\(Format.bytes(available)) 利用可能")
+        if LocationURL.isLocal(folder) {
+            if let available = availableBytes[folder.path]?.bytes {
+                availableText = tr("\(Format.bytes(available)) available", "\(Format.bytes(available)) 사용 가능",
+                                   "可用 \(Format.bytes(available))", "\(Format.bytes(available)) 利用可能")
+            } else {
+                availableText = ""
+            }
+            loadAvailableCapacity(for: folder)
         } else {
             availableText = ""
         }
-        loadAvailableCapacity(for: folder)
 
         let seg = StatusBarSegmentState.local(
             paneNumber: number,
@@ -1461,6 +1687,14 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     // MARK: CommandBarViewDelegate
 
+    func commandBarWillExecuteFileAction(_ bar: CommandBarView) {
+        activate()
+        if let window = view.window, window.firstResponder is NSText {
+            window.makeFirstResponder(nil)
+        }
+        focusList()
+    }
+
     func commandBar(_ bar: CommandBarView, didSelectSortKey key: SortKey, ascending: Bool) {
         applySort(key: key, ascending: ascending)
     }
@@ -1571,6 +1805,11 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         }
     }
 
+    func serverCommandBarDidRequestCompare(_ bar: ServerCommandBarView) {
+        activate()
+        comparePanes(nil)
+    }
+
     func serverCommandBar(_ bar: ServerCommandBarView, didChangeFilter text: String) {
         currentSftpBrowser?.filterText = text
         updateStatus()
@@ -1628,7 +1867,15 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             browser.goUp()
             return
         }
-        guard let folder = currentFolder, folder.path != "/" else { return }
+        guard let folder = currentFolder else { return }
+        if RecentItemsReader.isRecentLocation(folder) { return }
+        if let (archive, innerPath) = ArchiveReader.parse(folder),
+           let parent = ArchiveReader.parent(of: folder) {
+            let selectTarget: [URL] = innerPath.isEmpty ? [archive] : [folder]
+            navigate(to: parent, selecting: selectTarget)
+            return
+        }
+        guard folder.path != "/" else { return }
         navigate(to: folder.deletingLastPathComponent(), selecting: [folder])
     }
 
@@ -1649,8 +1896,25 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             return
         }
         if !SettingsStore.shared.settings.showCommandBar {
-            SettingsStore.shared.update { $0.showCommandBar = true }
-            view.layoutSubtreeIfNeeded()
+            activeFilterPopover?.close()
+            activeFilterPopover = FilterPopoverController.show(
+                of: addressBar,
+                preferredEdge: .maxY,
+                initialText: currentList?.filterText ?? "",
+                placeholder: uiText("Filter this folder"),
+                onTextChange: { [weak self] text in
+                    guard let self else { return }
+                    self.currentList?.filterText = text
+                    self.updateStatus()
+                },
+                onCommit: { [weak self] in
+                    self?.focusList()
+                },
+                onCancel: { [weak self] in
+                    self?.focusList()
+                }
+            )
+            return
         }
         commandBar.focusFilter()
     }
@@ -1684,8 +1948,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             }
             return
         }
-        let folders = selectedURLs.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-        let targets = folders.isEmpty ? (currentFolder.map { [$0] } ?? []) : folders
+        let folders = selectedURLs.filter { LocationURL.isLocal($0) && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        let fallback: [URL] = currentFolder.flatMap { LocationURL.isLocal($0) ? [$0] : nil } ?? []
+        let targets = folders.isEmpty ? fallback : folders
         for url in targets where !(AppServices.shared?.favorites.contains(url) ?? true) {
             AppServices.shared?.favorites.add(url, at: nil)
         }
@@ -1791,15 +2056,22 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             return selectedTab?.canGoForward ?? false
         case #selector(goToEnclosingFolder(_:)):
             if let browser = currentSftpBrowser { return browser.canGoUp }
-            return currentFolder.map { $0.path != "/" } ?? false
+            guard let folder = currentFolder else { return false }
+            if RecentItemsReader.isRecentLocation(folder) { return false }
+            if ArchiveReader.isArchiveLocation(folder) { return ArchiveReader.parent(of: folder) != nil }
+            return folder.path != "/"
         case #selector(goToStandardFolder(_:)):
             return StandardFolder(rawValue: item.tag)?.url != nil
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return tabs.count > 1
-        case #selector(addToSidebar(_:)), #selector(openFolderInOtherPane(_:)):
+        case #selector(addToSidebar(_:)):
+            if isShowingRemoteTab { return currentFolder != nil }
+            if let folder = currentFolder, LocationURL.isLocal(folder) { return true }
+            return selectedURLs.contains { LocationURL.isLocal($0) && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        case #selector(openFolderInOtherPane(_:)):
             return currentFolder != nil
         case #selector(comparePanes(_:)):
-            return currentFolder != nil && otherPaneFolder != nil
+            return Self.isComparableLocation(currentFolder) && Self.isComparableLocation(otherPaneFolder)
         case #selector(closeTab(_:)):
             item.title = selectedTab == nil && (windowController?.visiblePaneCount ?? 1) > 1
                 ? tr("Close Pane", "영역 닫기", "关闭窗格", "ペインを閉じる")
@@ -1817,7 +2089,8 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
         case #selector(redoClosedTabInPane(_:)):
             return windowController?.canRedoClosedTab(in: id) ?? false
         case #selector(newTabInGroup(_:)):
-            return selectedTab?.groupID != nil && tabs.count < Self.tabLimit
+            guard let gid = selectedTab?.groupID else { return false }
+            return tabs.count < Self.tabLimit && canAddToGroup(gid, adding: 1)
         case #selector(closeActiveGroup(_:)):
             return selectedTab?.groupID != nil
         case #selector(openFolderTrash(_:)):
@@ -1833,6 +2106,24 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     private func selectionReturning(to target: URL, from previous: URL?) -> [URL] {
         guard let previous else { return [] }
+        if let (archive, innerPath) = ArchiveReader.parse(previous) {
+            if LocationURL.isLocal(target),
+               archive.deletingLastPathComponent().standardizedFileURL == target.standardizedFileURL {
+                return [archive]
+            }
+            if let (targetArchive, targetInner) = ArchiveReader.parse(target),
+               targetArchive == archive, !innerPath.isEmpty {
+                let prefix = targetInner.isEmpty ? "" : targetInner + "/"
+                if innerPath.hasPrefix(prefix) {
+                    let rest = String(innerPath.dropFirst(prefix.count))
+                    if let first = rest.split(separator: "/").first {
+                        let childInner = targetInner.isEmpty ? String(first) : "\(targetInner)/\(first)"
+                        return [ArchiveReader.archiveURL(file: archive, innerPath: childInner)]
+                    }
+                }
+            }
+            return []
+        }
         if let targetRemote = LocationURL.sftpPath(from: target),
            let prevRemote = LocationURL.sftpPath(from: previous),
            targetRemote.alias.caseInsensitiveCompare(prevRemote.alias) == .orderedSame,
@@ -1865,10 +2156,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
                                              isCollapsed: group.isCollapsed, start: start, count: members.count)
         if deleteSaved, let savedID = group.savedID {
             AppServices.shared?.savedGroups?.delete(id: savedID)
-        } else {
-            let nonBlank = members.map(\.snapshot)
-            windowController?.recordClosedGroup(groupSnapshot, tabs: nonBlank, selectedMember: selectedMember, pane: id)
         }
+        let snapshots = members.map(\.snapshot)
+        windowController?.recordClosedGroup(groupSnapshot, tabs: snapshots, selectedMember: selectedMember, pane: id)
         _ = detachGroup(groupID)
         if tabs.isEmpty { view.window?.makeFirstResponder(view) }
     }
@@ -1921,8 +2211,24 @@ extension PaneController: TabBarViewDelegate {
 
     func tabBar(_ bar: TabBarView, didToggleGroupCollapse groupID: UUID) {
         guard let idx = tabGroups.firstIndex(where: { $0.id == groupID }) else { return }
-        tabGroups[idx].isCollapsed.toggle()
-        if tabGroups[idx].isCollapsed,
+        let willCollapse = !tabGroups[idx].isCollapsed
+        if willCollapse {
+            let collapsedAfter = Set(tabGroups.filter { $0.isCollapsed || $0.id == groupID }.map(\.id))
+            let hasOtherVisible = tabs.contains { $0.isPinned || $0.groupID.map { !collapsedAfter.contains($0) } ?? true }
+            if !hasOtherVisible {
+                guard tabs.count < Self.tabLimit else {
+                    windowController?.showNotice(tr("A pane can hold up to 32 tabs.", "한 영역에서 탭을 최대 32개까지 열 수 있습니다.",
+                                                    "每个窗格最多可打开 32 个标签页。", "1 つのペインには最大 32 個のタブを開けます。"))
+                    NSSound.beep()
+                    return
+                }
+                tabGroups[idx].isCollapsed = true
+                addTab(folder: nil, activate: true)
+                return
+            }
+        }
+        tabGroups[idx].isCollapsed = willCollapse
+        if willCollapse,
            let active = selectedTab, !active.isPinned, active.groupID == groupID {
             if let fallback = nextVisibleTabID(around: selectedIndex ?? 0), fallback != active.id {
                 selectedTabID = fallback
@@ -2011,16 +2317,60 @@ extension PaneController: TabBarViewDelegate {
         guard !idSet.isEmpty else { return }
         let moving = tabs.filter { idSet.contains($0.id) }
         guard !moving.isEmpty else { return }
+
+        let validGroup = groupID.flatMap { gid in tabGroups.contains { $0.id == gid } ? gid : nil }
+        if let validGroup, !canAddToGroup(validGroup, adding: moving.count, excluding: idSet) {
+            showGroupFullNotice()
+            refreshTabs(animated: true)
+            return
+        }
+
+        let oldPinnedCount = pinnedCount
+        let allWerePinned = moving.allSatisfy(\.isPinned)
         let removedBefore = tabs.prefix(min(max(index, 0), tabs.count)).filter { idSet.contains($0.id) }.count
         tabs.removeAll { idSet.contains($0.id) }
-        let validGroup = groupID.flatMap { gid in tabGroups.contains { $0.id == gid } ? gid : nil }
-        for tab in moving where !tab.isPinned {
-            tab.groupID = validGroup
+
+        if let validGroup {
+            for tab in moving {
+                tab.isPinned = false
+                tab.groupID = validGroup
+            }
+        } else {
+            let unpinByDrag = allWerePinned && index > oldPinnedCount
+            let pinByDrag = !allWerePinned && index < oldPinnedCount
+            for tab in moving {
+                if unpinByDrag {
+                    tab.isPinned = false
+                    tab.groupID = nil
+                } else if pinByDrag {
+                    tab.isPinned = true
+                    tab.groupID = nil
+                } else {
+                    tab.groupID = nil
+                }
+            }
         }
+
         let adjusted = min(max(index - removedBefore, 0), tabs.count)
         tabs.insert(contentsOf: moving, at: adjusted)
-        if let validGroup { expandGroupIfNeeded(validGroup) }
         normalizeTabOrderAndGroups()
+
+        // Keep collapsed groups collapsed on dwell-drop; if the active tab moved into one, switch away.
+        if let validGroup,
+           tabGroups.first(where: { $0.id == validGroup })?.isCollapsed == true,
+           let active = selectedTab, !active.isPinned, active.groupID == validGroup {
+            let collapsed = Set(tabGroups.filter(\.isCollapsed).map(\.id))
+            let hasOtherVisible = tabs.contains { $0.isPinned || $0.groupID.map { !collapsed.contains($0) } ?? true }
+            if hasOtherVisible, let fallback = nextVisibleTabID(around: adjusted), fallback != active.id {
+                selectedTabID = fallback
+                selectedTabIDs = [fallback]
+                showSelectedTab()
+            } else if !hasOtherVisible, tabs.count < Self.tabLimit {
+                addTab(folder: nil, activate: true)
+                return
+            }
+        }
+
         syncLinkedSavedGroups()
         refreshTabs(animated: true)
         windowController?.paneDidChange(self)
@@ -2065,14 +2415,29 @@ extension PaneController: TabBarViewDelegate {
             ? tabs.map(\.id).filter { selectedTabIDs.contains($0) }
             : [id]
         let targetTabs = tabs.filter { targetIDs.contains($0.id) }
+        let targetIDSet = Set(targetIDs)
         let multi = targetIDs.count > 1
 
         let menu = NSMenu()
-        func add(_ title: String, enabled: Bool = true, _ action: @escaping () -> Void) {
+        @discardableResult
+        func add(_ title: String, enabled: Bool = true, toolTip: String? = nil, _ action: @escaping () -> Void) -> NSMenuItem {
             let item = ClosureMenuItem(title: title, action: action)
             item.isEnabled = enabled
+            if let toolTip { item.toolTip = toolTip }
             menu.addItem(item)
+            return item
         }
+
+        // Top navigation items matching Windows ExplorerPane.cs:1244-1290
+        add(uiText("New tab"), enabled: tabs.count < Self.tabLimit) { [weak self] in
+            self?.activate()
+            self?.addTab(folder: nil)
+        }
+        add(tr("Reopen closed tab", "닫은 탭 다시 열기", "重新打开关闭的标签页", "閉じたタブを開き直す"),
+            enabled: windowController?.canUndoClosedTab(in: id) ?? false) { [weak self] in
+            self?.undoClosedTabInPane(nil)
+        }
+        menu.addItem(.separator())
 
         // Pin / Unpin
         let allPinned = targetTabs.allSatisfy(\.isPinned)
@@ -2084,102 +2449,147 @@ extension PaneController: TabBarViewDelegate {
             self.tabBar(self.tabBar, didSetPinned: !allPinned, for: targetIDs)
         }
 
-        // Tab groups (for unpinned tabs)
-        let unpinnedIDs = targetTabs.filter { !$0.isPinned }.map(\.id)
-        if !unpinnedIDs.isEmpty {
-            let groupMenu = NSMenu()
-            groupMenu.addItem(ClosureMenuItem(title: uiText("New group")) { [weak self] in
-                self?.createGroup(with: unpinnedIDs)
-            })
-            if !tabGroups.isEmpty {
-                groupMenu.addItem(.separator())
-                for group in tabGroups {
-                    let gItem = ClosureMenuItem(title: group.name.isEmpty ? group.color.title : group.name) { [weak self] in
-                        guard let self else { return }
-                        for tid in unpinnedIDs {
-                            if let t = self.tabs.first(where: { $0.id == tid }) { t.groupID = group.id }
-                        }
-                        self.expandGroupIfNeeded(group.id)
-                        self.normalizeTabOrderAndGroups()
-                        self.syncLinkedSavedGroups()
-                        self.refreshTabs(animated: true)
-                        self.windowController?.paneDidChange(self)
-                    }
-                    gItem.image = ThemeSwatchDot.image(color: Palette.tabGroupColors(group.color).fill, size: 10)
-                    groupMenu.addItem(gItem)
-                }
-            }
-            let groupItem = NSMenuItem(title: uiText("Add tab to group"), action: nil, keyEquivalent: "")
-            groupItem.submenu = groupMenu
-            menu.addItem(groupItem)
+        // Tab groups (allowed on pinned tabs too — unpins first, matching Windows ExplorerPane.TabGroups.cs:46)
+        let newGroupTitle = multi
+            ? uiText("Add {0} tabs to new group", "\(targetIDs.count)")
+            : uiText("Add tab to new group")
+        let canCreateNewGroup = targetIDs.count <= SavedGroup.maxTabs
+        add(newGroupTitle, enabled: canCreateNewGroup,
+            toolTip: canCreateNewGroup ? nil : uiText("A group holds up to 12 tabs.")) { [weak self] in
+            self?.createGroup(with: targetIDs)
+        }
 
-            if targetTabs.contains(where: { $0.groupID != nil }) {
-                add(uiText("Remove from group")) { [weak self] in
+        let eligibleGroups = tabGroups.filter { group in
+            !targetTabs.allSatisfy { !$0.isPinned && $0.groupID == group.id }
+        }
+        if !eligibleGroups.isEmpty {
+            let groupMenu = NSMenu()
+            for group in eligibleGroups {
+                let fits = canAddToGroup(group.id, adding: targetIDs.count, excluding: targetIDSet)
+                let gItem = ClosureMenuItem(title: group.name.isEmpty ? group.color.title : group.name) { [weak self] in
                     guard let self else { return }
-                    for tid in unpinnedIDs {
-                        if let t = self.tabs.first(where: { $0.id == tid }) { t.groupID = nil }
+                    guard self.canAddToGroup(group.id, adding: targetIDs.count, excluding: targetIDSet) else {
+                        self.showGroupFullNotice()
+                        return
                     }
+                    for tid in targetIDs {
+                        if let t = self.tabs.first(where: { $0.id == tid }) {
+                            t.isPinned = false
+                            t.groupID = group.id
+                        }
+                    }
+                    self.expandGroupIfNeeded(group.id)
                     self.normalizeTabOrderAndGroups()
                     self.syncLinkedSavedGroups()
                     self.refreshTabs(animated: true)
                     self.windowController?.paneDidChange(self)
                 }
+                gItem.isEnabled = fits
+                if !fits { gItem.toolTip = uiText("A group holds up to 12 tabs.") }
+                gItem.image = ThemeSwatchDot.image(color: Palette.tabGroupColors(group.color).fill, size: 10)
+                groupMenu.addItem(gItem)
+            }
+            let groupItem = NSMenuItem(title: multi
+                ? uiText("Add {0} tabs to group", "\(targetIDs.count)")
+                : uiText("Add tab to group"), action: nil, keyEquivalent: "")
+            groupItem.submenu = groupMenu
+            menu.addItem(groupItem)
+        }
+
+        if targetTabs.contains(where: { !$0.isPinned && $0.groupID != nil }) {
+            add(uiText("Remove from group")) { [weak self] in
+                guard let self else { return }
+                for tid in targetIDs {
+                    if let t = self.tabs.first(where: { $0.id == tid }) { t.groupID = nil }
+                }
+                self.normalizeTabOrderAndGroups()
+                self.syncLinkedSavedGroups()
+                self.refreshTabs(animated: true)
+                self.windowController?.paneDidChange(self)
             }
         }
 
         menu.addItem(.separator())
 
         if !multi {
-            add(uiText("Duplicate tab")) { [weak self] in
+            let canDup = tabs.count < Self.tabLimit
+                && (tab.groupID.map { canAddToGroup($0, adding: 1) } ?? true)
+            add(uiText("Duplicate tab"), enabled: canDup,
+                toolTip: (tab.groupID.map { !canAddToGroup($0, adding: 1) } ?? false) ? uiText("A group holds up to 12 tabs.") : nil) { [weak self] in
                 guard let self else { return }
                 let idx = (self.tabs.firstIndex { $0.id == id } ?? 0) + 1
                 self.addTab(folder: tab.folder, at: idx, groupID: tab.groupID)
             }
         }
 
-        if let folder = tab.folder {
-            if !multi {
-                add(tr("Open in Other Pane", "다른 영역에서 열기", "在其他窗格中打开", "他のペインで開く")) { [weak self] in
-                    guard let self else { return }
-                    self.windowController?.openInOtherPane(folder, selecting: [], from: self)
-                }
-            }
-            let canSplit = (windowController?.visiblePaneCount ?? 1) < MainWindowController.maxPanes
-            let splitMenu = NSMenu()
-            for (title, edge) in [
-                (uiText("Split left"), SplitEdge.left),
-                (uiText("Split right"), SplitEdge.right),
-                (uiText("Split top"), SplitEdge.top),
-                (uiText("Split bottom"), SplitEdge.bottom)
-            ] {
-                let sItem = ClosureMenuItem(title: title) { [weak self] in
-                    guard let self else { return }
-                    self.windowController?.moveTabs(targetIDs, from: self, toNewPaneAt: edge)
-                }
-                sItem.isEnabled = canSplit
-                splitMenu.addItem(sItem)
-            }
-            let splitItem = NSMenuItem(title: tr("Split Tab", "탭 분할", "拆分标签页", "タブを分割"), action: nil, keyEquivalent: "")
-            splitItem.submenu = splitMenu
-            splitItem.isEnabled = canSplit
-            menu.addItem(splitItem)
-
-            add(uiText("Move to new window")) { [weak self] in
+        if let folder = tab.folder, !multi {
+            add(tr("Open in Other Pane", "다른 영역에서 열기", "在其他窗格中打开", "他のペインで開く")) { [weak self] in
                 guard let self else { return }
-                let detached = self.detachTabs(targetIDs)
-                if !detached.isEmpty {
-                    (NSApp.delegate as? AppDelegate)?.openWindow(with: detached)
-                }
+                self.windowController?.openInOtherPane(folder, selecting: [], from: self)
             }
+        }
 
+        // Move tab(s) to pane 1–4 (also works on blank tabs)
+        let movePaneMenu = NSMenu()
+        for paneNum in 1...MainWindowController.maxPanes {
+            let reason = windowController?.moveTabsDisabledReason(targetIDs, from: self, toPaneNumber: paneNum)
+            let pItem = ClosureMenuItem(title: uiText("Pane {0}", "\(paneNum)")) { [weak self] in
+                guard let self else { return }
+                self.windowController?.moveTabs(targetIDs, from: self, toPaneNumber: paneNum)
+            }
+            pItem.isEnabled = reason == nil
+            if let reason { pItem.toolTip = reason }
+            movePaneMenu.addItem(pItem)
+        }
+        let movePaneTitle = multi
+            ? tr("Move \(targetIDs.count) tabs to pane", "탭 \(targetIDs.count)개를 영역으로 이동", "将 \(targetIDs.count) 个标签页移至窗格", "\(targetIDs.count) 個のタブをペインへ移動")
+            : tr("Move tab to pane", "탭을 영역으로 이동", "将标签页移至窗格", "タブをペインへ移動")
+        let movePaneItem = NSMenuItem(title: movePaneTitle, action: nil, keyEquivalent: "")
+        movePaneItem.submenu = movePaneMenu
+        menu.addItem(movePaneItem)
+
+        // Split Tab & Move to new window work on BOTH folder tabs and blank tabs!
+        let canSplit = (windowController?.visiblePaneCount ?? 1) < MainWindowController.maxPanes
+        let splitMenu = NSMenu()
+        for (title, edge) in [
+            (uiText("Split left"), SplitEdge.left),
+            (uiText("Split right"), SplitEdge.right),
+            (uiText("Split top"), SplitEdge.top),
+            (uiText("Split bottom"), SplitEdge.bottom)
+        ] {
+            let sItem = ClosureMenuItem(title: title) { [weak self] in
+                guard let self else { return }
+                self.windowController?.moveTabs(targetIDs, from: self, toNewPaneAt: edge)
+            }
+            sItem.isEnabled = canSplit
+            splitMenu.addItem(sItem)
+        }
+        let splitItem = NSMenuItem(title: tr("Split Tab", "탭 분할", "拆分标签页", "タブを分割"), action: nil, keyEquivalent: "")
+        splitItem.submenu = splitMenu
+        splitItem.isEnabled = canSplit
+        menu.addItem(splitItem)
+
+        add(uiText("Move to new window")) { [weak self] in
+            guard let self else { return }
+            let detached = self.detachTabs(targetIDs)
+            if !detached.isEmpty {
+                (NSApp.delegate as? AppDelegate)?.openWindow(with: detached)
+            }
+        }
+
+        if let folder = tab.folder {
             menu.addItem(.separator())
             add(uiText("Copy path")) {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(LocationURL.serialize(folder), forType: .string)
+                NSPasteboard.general.setString(LocationURL.abbreviated(folder), forType: .string)
             }
             if LocationURL.isLocal(folder) {
                 add(tr("Show in Finder", "Finder에서 보기", "在访达中显示", "Finder で表示")) {
                     FinderBridge.open(folder)
+                }
+            } else if let (archive, _) = ArchiveReader.parse(folder) {
+                add(tr("Show in Finder", "Finder에서 보기", "在访达中显示", "Finder で表示")) {
+                    FinderBridge.reveal([archive])
                 }
             }
         }
@@ -2202,7 +2612,8 @@ extension PaneController: TabBarViewDelegate {
     }
 
     func tabBar(_ bar: TabBarView, validateFiles urls: [URL], onto id: UUID, operation: NSDragOperation) -> NSDragOperation {
-        guard let folder = tabs.first(where: { $0.id == id })?.folder else { return [] }
+        guard let folder = tabs.first(where: { $0.id == id })?.folder,
+              !LocationURL.isVirtual(folder) else { return [] }
         if LocationURL.isSFTP(folder) {
             return urls.isEmpty ? [] : .copy
         }
@@ -2211,26 +2622,33 @@ extension PaneController: TabBarViewDelegate {
     }
 
     func tabBar(_ bar: TabBarView, acceptFiles urls: [URL], onto id: UUID, operation: NSDragOperation) -> Bool {
-        guard let folder = tabs.first(where: { $0.id == id })?.folder else { return false }
+        guard let folder = tabs.first(where: { $0.id == id })?.folder,
+              !LocationURL.isVirtual(folder) else { return false }
         return FileDrop.perform(urls, into: folder, operation: operation)
     }
 
     func tabBar(_ bar: TabBarView, validateNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool {
-        let folders = urls.filter { url in
-            LocationURL.isSFTP(url) || (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        let supported = urls.filter { LocationURL.isSFTP($0) || $0.isFileURL || LocationURL.isVirtual($0) }
+        guard !supported.isEmpty, tabs.count < Self.tabLimit else { return false }
+        if let groupID, !canAddToGroup(groupID, adding: supported.count) {
+            return false
         }
-        return !folders.isEmpty && tabs.count < Self.tabLimit
+        return true
     }
 
     func tabBar(_ bar: TabBarView, acceptNewTabDrop urls: [URL], at index: Int, joinGroup groupID: UUID?) -> Bool {
-        let folders = urls.filter { url in
-            LocationURL.isSFTP(url) || (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        let supported = urls.filter { LocationURL.isSFTP($0) || $0.isFileURL || LocationURL.isVirtual($0) }
+        guard !supported.isEmpty else { return false }
+        if let groupID, !canAddToGroup(groupID, adding: supported.count) {
+            showGroupFullNotice()
+            return false
         }
-        guard !folders.isEmpty else { return false }
         var insertAt = index
         var createdAny = false
-        for (offset, url) in folders.enumerated() {
-            if addTab(folder: url, activate: offset == 0, at: insertAt, groupID: groupID) != nil {
+        for (offset, url) in supported.enumerated() {
+            let resolved = LocationResolver.resolveNow(url)
+            if addTab(folder: resolved.folder, selecting: resolved.selection,
+                      activate: offset == 0, at: insertAt, groupID: groupID, expandGroup: false) != nil {
                 insertAt += 1
                 createdAny = true
             }
@@ -2242,9 +2660,17 @@ extension PaneController: TabBarViewDelegate {
         let ids: [UUID] = (selectedTabIDs.count > 1 && selectedTabIDs.contains(id))
             ? tabs.map(\.id).filter { selectedTabIDs.contains($0) }
             : [id]
+        tabBar(bar, didTearOff: ids, at: screenPoint)
+    }
+
+    func tabBar(_ bar: TabBarView, didTearOff ids: [UUID], at screenPoint: NSPoint) {
         let detached = detachTabs(ids)
         guard !detached.isEmpty else { return }
         (NSApp.delegate as? AppDelegate)?.openWindow(with: detached, at: screenPoint)
+    }
+
+    func tabBarDidRequestFocusList(_ bar: TabBarView) {
+        focusList()
     }
 
     func tabBarDidRequestReopenClosedTab(_ bar: TabBarView) {

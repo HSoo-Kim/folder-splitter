@@ -651,7 +651,7 @@ private final class QARunner {
         await key("2", code: kVK_ANSI_2, [.command, .option])
         let kept = await waitFor(2) { self.front.visiblePaneCount == 2 && self.pane(2)?.currentFolder == self.url("Projects") }
         await key("3", code: kVK_ANSI_3, [.command, .option])
-        let three = await waitFor(2) { self.front.visiblePaneCount == 3 && self.front.layout.shape == .threeSideBySide }
+        let three = await waitFor(2) { self.front.visiblePaneCount == 3 && self.front.layout.shape == .threeTwoLeft }
         await settle(0.6)
         await shot("09-three-panes")
         await key("2", code: kVK_ANSI_2, [.command, .option])

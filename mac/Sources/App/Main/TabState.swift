@@ -48,11 +48,20 @@ final class TabState {
 
     var isBlank: Bool { folder == nil }
     var isRemote: Bool { folder.map(LocationURL.isSFTP(_:)) ?? false }
+    var isArchive: Bool { folder.map(ArchiveReader.isArchiveLocation(_:)) ?? false }
+    var isRecent: Bool { folder.map(RecentItemsReader.isRecentLocation(_:)) ?? false }
+    var isVirtual: Bool { isArchive || isRecent }
     var sftpLocation: SftpPath? { folder.flatMap(LocationURL.sftpPath(from:)) }
     var serverAlias: String? { sftpLocation?.alias }
 
     var title: String {
         guard let folder else { return uiText("New tab") }
+        if RecentItemsReader.isRecentLocation(folder) {
+            return uiText("Recent items")
+        }
+        if let archiveTitle = ArchiveReader.displayName(of: folder) {
+            return archiveTitle
+        }
         if let remote = LocationURL.sftpPath(from: folder) {
             if remote.path == "/" { return remote.alias }
             return "\(remote.alias) / \(LocationURL.displayName(of: folder))"
@@ -127,6 +136,8 @@ final class TabState {
     /// Finder's display name: localized for standard folders, volume name for "/".
     /// Touches the disk — call it off the main thread for anything that may be a network volume.
     nonisolated static func displayName(of url: URL) -> String {
+        if RecentItemsReader.isRecentLocation(url) { return uiText("Recent items") }
+        if let archiveTitle = ArchiveReader.displayName(of: url) { return archiveTitle }
         if LocationURL.isSFTP(url) { return LocationURL.displayName(of: url) }
         let name = FileManager.default.displayName(atPath: url.path)
         return name.isEmpty ? url.lastPathComponent : PathText.nfc(name)
@@ -135,6 +146,8 @@ final class TabState {
     /// A name that needs no disk access: localized titles for the standard folders, the file
     /// name otherwise. Used on the main thread for menus and until `displayName` is resolved.
     static func quickName(of url: URL) -> String {
+        if RecentItemsReader.isRecentLocation(url) { return uiText("Recent items") }
+        if let archiveTitle = ArchiveReader.displayName(of: url) { return archiveTitle }
         if let remote = LocationURL.sftpPath(from: url) {
             return remote.path == "/" ? remote.alias : "\(remote.alias) / \(LocationURL.displayName(of: url))"
         }

@@ -1050,6 +1050,66 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             return
         }
 
+        // Virtual Recent items breadcrumb: single non-droppable pill with clock icon.
+        if LocationURL.isRecent(url) {
+            crumbs = [ChromeCrumb(
+                url: url,
+                title: uiText("Recent items"),
+                icon: NSImage(systemSymbolName: "clock", accessibilityDescription: nil),
+                isRemote: false
+            )]
+            layoutBreadcrumbs()
+            return
+        }
+
+        // Virtual archive breadcrumbs: local ancestor folders -> archive.zip -> nested inner folders.
+        if let (archive, innerPath) = LocationURL.archiveComponents(from: url) {
+            let parentDir = archive.deletingLastPathComponent().standardizedFileURL
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let root = (try? parentDir.resourceValues(forKeys: [.volumeURLKey]).volume) ?? URL(fileURLWithPath: "/", isDirectory: true)
+                var chain: [URL] = []
+                var current = parentDir
+                while current.path != root.path && current.path != "/" {
+                    chain.append(current)
+                    current.deleteLastPathComponent()
+                }
+                chain.append(root)
+                chain.reverse()
+                var built = chain.enumerated().map { index, location -> ChromeCrumb in
+                    let title = FileManager.default.displayName(atPath: location.path)
+                    let icon: NSImage?
+                    if index == 0 {
+                        icon = NSWorkspace.shared.icon(forFile: location.path)
+                    } else if location.standardizedFileURL == PathText.home.standardizedFileURL {
+                        icon = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
+                    } else {
+                        icon = nil
+                    }
+                    return ChromeCrumb(url: location, title: title, icon: icon, isRemote: false)
+                }
+                let archiveRootURL = LocationURL.archiveURL(file: archive, innerPath: "")
+                built.append(ChromeCrumb(
+                    url: archiveRootURL,
+                    title: PathText.nfc(archive.lastPathComponent),
+                    icon: NSImage(systemSymbolName: "doc.zipper", accessibilityDescription: nil),
+                    isRemote: false
+                ))
+                var accumulated = ""
+                for part in innerPath.split(separator: "/", omittingEmptySubsequences: true) {
+                    let seg = String(part)
+                    accumulated = accumulated.isEmpty ? seg : "\(accumulated)/\(seg)"
+                    let segURL = LocationURL.archiveURL(file: archive, innerPath: accumulated)
+                    built.append(ChromeCrumb(url: segURL, title: PathText.nfc(seg), icon: nil, isRemote: false))
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.crumbGeneration == generation, !self.isEditing else { return }
+                    self.crumbs = built
+                    self.layoutBreadcrumbs()
+                }
+            }
+            return
+        }
+
         // Local breadcrumbs (resolved off main thread for volume/displayName safety).
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let root = (try? url.resourceValues(forKeys: [.volumeURLKey]).volume) ?? URL(fileURLWithPath: "/", isDirectory: true)
@@ -1101,6 +1161,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             if isRemote {
                 let sepW: CGFloat = idx < crumbs.count - 1 ? 14 : 0
                 return min(190, textW + 12) + sepW
+            } else if LocationURL.isVirtual(crumb.url) {
+                let iconW: CGFloat = crumb.icon == nil ? 0 : 18
+                let sepW: CGFloat = idx < crumbs.count - 1 ? 14 : 0
+                return min(190, textW + iconW + 14) + sepW
             } else {
                 let iconW: CGFloat = crumb.icon == nil ? 0 : 18
                 return min(190, textW + iconW + 14) + 17
@@ -1158,6 +1222,29 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
                 button.onDrop = { [weak self] urls, op in
                     guard let self else { return false }
                     return self.delegate?.addressBar(self, acceptFiles: urls, into: crumb.url, operation: op) ?? false
+                }
+                button.frame = NSRect(x: x, y: 2, width: segW, height: bounds.height - 4)
+                addSubview(button)
+                crumbButtons.append(button)
+                x += segW
+
+                if !isLast && x + sepW <= maxX {
+                    let sep = CrumbSeparatorView()
+                    sep.frame = NSRect(x: x, y: 2, width: sepW, height: bounds.height - 4)
+                    addSubview(sep)
+                    crumbButtons.append(sep)
+                    x += sepW
+                }
+            } else if LocationURL.isVirtual(crumb.url) {
+                let sepW: CGFloat = isLast ? 0 : 14
+                let segW = max(12, width - sepW)
+                let button = CrumbButton()
+                button.labelText = crumb.title
+                button.crumbIcon = crumb.icon
+                button.toolTip = LocationURL.abbreviated(crumb.url)
+                button.folder = nil
+                button.onPress = { [weak self] event in
+                    self?.openCrumb(crumb.url, event: event)
                 }
                 button.frame = NSRect(x: x, y: 2, width: segW, height: bounds.height - 4)
                 addSubview(button)

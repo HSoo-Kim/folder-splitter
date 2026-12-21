@@ -52,9 +52,17 @@ enum OffscreenWindows {
 }
 
 /// Main windows: under `--offscreen`, AppKit must not pull them back onto a display.
+/// Intercepts window-wide keyboard shortcuts before table/outline views swallow them.
 final class MainWindow: NSWindow {
+    var onKeyEquivalent: ((NSEvent) -> Bool)?
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         OffscreenWindows.enabled ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let onKeyEquivalent, onKeyEquivalent(event) { return true }
+        return super.performKeyEquivalent(with: event)
     }
 }
 

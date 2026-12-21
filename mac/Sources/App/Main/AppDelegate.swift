@@ -453,6 +453,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         return controller?.panes[id] ?? windowControllers.lazy.compactMap { $0.panes[id] }.first
     }
 
+    /// Finds any pane across ALL open windows (including hidden panes) that currently holds a
+    /// live-linked tab group for `savedGroupID`, enforcing Windows' single live-link invariant.
+    func findLiveSavedGroup(id savedGroupID: UUID) -> (window: MainWindowController, pane: PaneController)? {
+        for controller in windowControllers {
+            for pane in controller.allPanes where pane.hasSavedGroup(id: savedGroupID) {
+                return (controller, pane)
+            }
+        }
+        return nil
+    }
+
     // MARK: Opening from outside
 
     func application(_ application: NSApplication, open urls: [URL]) {

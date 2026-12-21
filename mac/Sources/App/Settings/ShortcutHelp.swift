@@ -84,7 +84,7 @@ final class ShortcutHelpModel: ObservableObject {
 
         // LAYOUT
         add(.layout, "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4", tr("Pane count", "영역 수", "窗格数量", "ペイン数"))
-        add(.layout, "⌥⌘3", tr("One left, two right", "왼쪽 하나, 오른쪽 둘", "左侧一个，右侧两个", "左に 1 つ、右に 2 つ"))
+        add(.layout, "⇧⌥⌘3", tr("One left, two right", "왼쪽 하나, 오른쪽 둘", "左侧一个，右侧两个", "左に 1 つ、右に 2 つ"))
         add(.layout, "F6 / ⌥⌘]", tr("Next pane", "다음 영역", "下一个窗格", "次のペイン"))
         add(.layout, "⇧F6 / ⌥⌘[", tr("Previous pane", "이전 영역", "上一个窗格", "前のペイン"))
         add(.layout, "⌃1 / ⌃2 / ⌃3 / ⌃4", tr("Go to that pane", "해당 번호의 영역으로 이동", "切换到对应编号的窗格", "その番号のペインへ移動"))
