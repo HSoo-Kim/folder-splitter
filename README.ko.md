@@ -55,6 +55,13 @@
 
 ## 내 PC와 서버를 나란히 열기 (Windows · SFTP)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-ko-dark.png">
+  <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-ko-light.png" alt="사이드바에 Lab 연결됨이 표시되고, 오른쪽 서버에서 train.py를 선택하자 왼쪽 로컬 폴더 Work로 다운로드할 수 있는 모습">
+</picture>
+
+왼쪽은 **내 PC의 `Work` 폴더**, 오른쪽은 **SFTP 테스트 서버 `Lab`의 `/data/Research` 폴더**입니다. 이 상태에서 **로컬 · Work에 다운로드**를 누르면 서버에서 선택한 `train.py`가 왼쪽 폴더로 복사됩니다.
+
 1. **연결** — `Ctrl+2`로 화면을 나누고 오른쪽 영역에서 `Ctrl+K`를 누르세요. 서버에 연결하면 탭에 서버 아이콘과 별칭이 표시됩니다.
 2. **업로드와 다운로드** — 파일이나 폴더를 반대쪽 영역으로 끌어다 놓으세요. 전송 전에 출발지와 도착지를 확인할 수 있습니다.
 3. **서버에 저장** — 서버의 문서나 코드를 두 번 클릭해 PC에서 편집하세요. **서버 자동 저장** 창을 열어 둔 채 같은 파일에 `Ctrl+S`로 저장하면 서버 원본에 반영됩니다. 다른 이름으로 저장한 파일은 전송되지 않습니다.

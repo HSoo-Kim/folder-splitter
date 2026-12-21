@@ -55,6 +55,13 @@ By default, the app starts when you sign in to Windows and stays in the notifica
 
 ## Open local and server folders side by side (Windows · SFTP)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-en-dark.png">
+  <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-en-light.png" alt="Lab is connected in the sidebar. The right pane shows train.py selected on the server, ready to download to the local Work folder on the left.">
+</picture>
+
+The left pane shows **`Work` on the PC**. The right pane shows **`/data/Research` on a connected SFTP test server named `Lab`**. Click **Download to local · Work** to copy the selected `train.py` to the left pane.
+
 1. **Connect.** Press `Ctrl+2` to split the window, click the right pane and press `Ctrl+K`. Once connected, the tab shows a server icon and the server alias.
 2. **Upload or download.** Drag files or folders to the opposite pane. Confirm the source and destination before transferring.
 3. **Save back to the server.** Double-click a remote document or code file to edit it on your PC. Keep **Server Auto Save** open and press `Ctrl+S` in your local app to update the original. Saving under a different name does not upload the new file.
