@@ -1,5 +1,4 @@
 using System.Net.Sockets;
-using System.Text;
 using QuadExplorer.Search;
 using Renci.SshNet.Common;
 
@@ -7,22 +6,6 @@ namespace QuadExplorer;
 
 internal sealed class SftpCatalog : IDisposable
 {
-    internal const int MaxEntries = 50_000;
-    internal const int MaxDirectories = 4_000;
-    internal const int MaxDepth = 32;
-
-    private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", ".hg", ".svn", ".cache", "node_modules",
-        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
-        ".npm", ".pnpm-store", ".yarn", ".venv", ".gradle", ".nuget", ".Trash"
-    };
-
-    private static readonly HashSet<string> ExcludedRootMounts = new(StringComparer.Ordinal)
-    {
-        "proc", "sys", "dev", "run"
-    };
-
     private readonly string _sessionPath;
     private readonly object _gate = new();
     private readonly object _storeGate = new();
@@ -55,7 +38,6 @@ internal sealed class SftpCatalog : IDisposable
         SynchronizationContext? uiContext = SynchronizationContext.Current;
         CatalogEntry entry;
         CancellationTokenSource? previousCts = null;
-        bool disposePreviousCts = false;
         long generation;
 
         lock (_gate)
@@ -66,78 +48,34 @@ internal sealed class SftpCatalog : IDisposable
             {
                 existing.Stopped = true;
                 previousCts = existing.Cts;
-                disposePreviousCts = !existing.WorkerRunning;
             }
             generation = NextGenerationLocked(alias);
-            entry = new CatalogEntry(alias, generation, site, identity, uiContext)
-            {
-                Building = true,
-                WorkerRunning = true
-            };
+            entry = new CatalogEntry(alias, generation, site, identity, uiContext);
+            if (existing?.Identity == identity && existing.Site == site)
+                entry.Snapshot = existing.Snapshot;
             _entries[alias] = entry;
         }
 
-        CancelAndMaybeDispose(previousCts, disposePreviousCts);
+        Cancel(previousCts);
         NotifyChanged(alias, uiContext, generation);
-        StartWorker(entry, loadCacheFirst: true);
+        _ = Task.Run(() => RunEntryAsync(entry));
     }
 
-    internal void Refresh(SftpSite site)
+    // A manual refresh is an authoritative rescan. Normal changes and navigation
+    // wake only the relevant directory and never restart the scan.
+    internal void Refresh(SftpSite site) => Start(site);
+
+    internal void CheckFolder(SftpSite site, string path, bool changed = false)
     {
-        ArgumentNullException.ThrowIfNull(site);
-        string alias = site.Profile.Alias;
-        if (string.IsNullOrWhiteSpace(alias))
-            return;
-        if (!site.Profile.IndexEnabled)
-        {
-            Stop(alias);
-            return;
-        }
-
-        var identity = SftpCatalogIdentity.Create(_sessionPath, site);
-        SynchronizationContext? currentContext = SynchronizationContext.Current;
-        CatalogEntry? entryToLaunch = null;
-        SynchronizationContext? notifyContext = null;
-        long notifyGeneration = 0;
-        bool startFresh = false;
-
+        if (!site.Searches(path) || SftpPath.InTrash(path)) return;
         lock (_gate)
         {
-            if (_disposed)
-                return;
-            if (_entries.TryGetValue(alias, out var existing) && existing.Identity.Equals(identity))
-            {
-                existing.Site = site;
-                if (existing.UiContext is null && currentContext is not null)
-                    existing.UiContext = currentContext;
-                if (existing.WorkerRunning)
-                {
-                    existing.RefreshRequested = true;
-                    return;
-                }
-                existing.Building = true;
-                existing.WorkerRunning = true;
-                existing.RefreshRequested = false;
-                entryToLaunch = existing;
-                notifyContext = existing.UiContext;
-                notifyGeneration = existing.Generation;
-            }
-            else
-            {
-                startFresh = true;
-            }
-        }
-
-        if (startFresh)
-        {
-            Start(site);
-            return;
-        }
-
-        if (entryToLaunch is not null)
-        {
-            NotifyChanged(alias, notifyContext, notifyGeneration);
-            StartWorker(entryToLaunch, loadCacheFirst: false);
+            if (!_entries.TryGetValue(site.Profile.Alias, out var entry) || entry.Stopped || entry.Site != site) return;
+            if (!changed && entry.LastFolder == path) return;
+            entry.LastFolder = path;
+            entry.Urgent.Add(path);
+            if (changed) entry.PendingChange = true;
+            if (entry.Wake.CurrentCount == 0) entry.Wake.Release();
         }
     }
 
@@ -147,7 +85,6 @@ internal sealed class SftpCatalog : IDisposable
             return;
 
         CancellationTokenSource? cts = null;
-        bool disposeCts = false;
         SynchronizationContext? uiContext = null;
         string? notifyAlias = null;
         long stopGeneration;
@@ -161,15 +98,13 @@ internal sealed class SftpCatalog : IDisposable
             {
                 existing.Stopped = true;
                 existing.Building = false;
-                existing.RefreshRequested = false;
                 cts = existing.Cts;
-                disposeCts = !existing.WorkerRunning;
                 uiContext = existing.UiContext;
                 notifyAlias = existing.Alias;
             }
         }
 
-        CancelAndMaybeDispose(cts, disposeCts);
+        Cancel(cts);
 
         if (forget)
             SftpCatalogStore.DeleteForAlias(_sessionPath, alias, _storeGate, () => IsCurrentGeneration(alias, stopGeneration));
@@ -183,7 +118,7 @@ internal sealed class SftpCatalog : IDisposable
         if (string.IsNullOrWhiteSpace(alias))
             return false;
         lock (_gate)
-            return !_disposed && _entries.TryGetValue(alias, out var entry) && entry.Building;
+            return !_disposed && _entries.TryGetValue(alias, out var entry) && (entry.Building || entry.PendingChange);
     }
 
     internal int Count(string alias)
@@ -194,12 +129,21 @@ internal sealed class SftpCatalog : IDisposable
             return !_disposed && _entries.TryGetValue(alias, out var entry) ? entry.Snapshot.Count : 0;
     }
 
+    internal (bool Building, int Scanned, int Count, SftpCatalogGaps? Gaps, string? Failure, int Watches, int Tracked) Status(string alias)
+    {
+        lock (_gate)
+            return _entries.TryGetValue(alias, out var entry)
+                ? (entry.Building, entry.Scanned, entry.Snapshot.Count, entry.Snapshot.Gaps, entry.Failure, entry.Watches, entry.Tracked)
+                : default;
+    }
+
     internal string? Error(string alias)
     {
         if (string.IsNullOrWhiteSpace(alias))
             return null;
         lock (_gate)
-            return !_disposed && _entries.TryGetValue(alias, out var entry) ? entry.Error : null;
+            return !_disposed && _entries.TryGetValue(alias, out var entry)
+                ? entry.Failure ?? entry.Snapshot.Gaps?.ToString() : null;
     }
 
     internal IReadOnlyList<SearchHit> Query(string input, string? alias, int limit, bool showDotfiles, CancellationToken token)
@@ -250,315 +194,170 @@ internal sealed class SftpCatalog : IDisposable
 
     public void Dispose()
     {
-        List<(CancellationTokenSource Cts, bool DisposeNow)> toCancel;
+        List<CancellationTokenSource> toCancel;
         lock (_gate)
         {
             if (_disposed)
                 return;
             Volatile.Write(ref _disposed, true);
-            toCancel = new List<(CancellationTokenSource, bool)>(_entries.Count);
+            toCancel = new(_entries.Count);
             foreach (var entry in _entries.Values)
             {
                 entry.Stopped = true;
                 entry.Building = false;
-                entry.RefreshRequested = false;
-                toCancel.Add((entry.Cts, !entry.WorkerRunning));
+                toCancel.Add(entry.Cts);
             }
             _entries.Clear();
             _generations.Clear();
         }
 
-        foreach (var (cts, disposeNow) in toCancel)
-            CancelAndMaybeDispose(cts, disposeNow);
+        foreach (var cts in toCancel) Cancel(cts);
     }
 
-    private void StartWorker(CatalogEntry entry, bool loadCacheFirst)
+    private async Task RunEntryAsync(CatalogEntry entry)
     {
-        CancellationToken entryToken = entry.Cts.Token;
-        _ = Task.Run(() => RunEntryAsync(entry, entryToken, loadCacheFirst), CancellationToken.None);
-    }
-
-    private async Task RunEntryAsync(CatalogEntry entry, CancellationToken entryToken, bool loadCacheFirst)
-    {
-        bool workerCleared = false;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(entry.Cts.Token, entry.Site.Lifetime);
+        CancellationToken token = lifetime.Token;
+        string[] roots = entry.Identity.Scope.Split('\n');
         try
         {
-            if (loadCacheFirst)
+            token.ThrowIfCancellationRequested();
+            if (entry.Snapshot.Count == 0)
             {
-                entryToken.ThrowIfCancellationRequested();
-                var cached = SftpCatalogStore.Load(entry.Identity, MaxDirectories, MaxEntries, entryToken);
-                if (cached is not null)
-                {
-                    entry.LastSaved = cached;
-                    bool published = false;
-                    SynchronizationContext? uiContext = null;
-                    lock (_gate)
-                    {
-                        if (IsEntryActiveLocked(entry))
-                        {
-                            entry.Snapshot = cached;
-                            entry.Error = cached.Error;
-                            uiContext = entry.UiContext;
-                            published = true;
-                        }
-                    }
-                    if (published)
-                        NotifyChanged(entry.Alias, uiContext, entry.Generation);
-                }
+                var cached = SftpCatalogStore.Load(entry.Identity, SftpCatalogScan.MaxDirectories, SftpCatalogScan.MaxEntries, token);
+                if (cached != null) Publish(entry, cached, building: true);
             }
 
-            while (true)
+            // An exec channel can disappear independently of the SFTP connection.
+            // Reconcile once after a lost stream, then use SFTP if exec stays unavailable.
+            int failures = 0;
+            while (entry.Site.IsConnected)
             {
-                SftpSite site;
-                lock (_gate)
-                {
-                    if (!IsEntryActiveLocked(entry))
-                        return;
-                    entry.RefreshRequested = false;
-                    site = entry.Site;
-                }
-
-                entryToken.ThrowIfCancellationRequested();
-
-                SftpCatalogSnapshot? snapshot = null;
-                string? failureMessage = null;
-                bool deleteCacheOnFailure = false;
+                token.ThrowIfCancellationRequested();
                 try
                 {
-                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(entryToken, site.Lifetime);
-                    snapshot = await WalkAsync(site, entry.Identity.Root, linked.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (entryToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (OperationCanceledException) when (site.Lifetime.IsCancellationRequested)
-                {
-                    failureMessage = "Disconnected.";
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    failureMessage = string.IsNullOrWhiteSpace(ex.Message) ? "Catalog scan failed." : ex.Message;
-                    deleteCacheOnFailure = !IsFatalConnectionError(ex, site);
-                }
-
-                if (entryToken.IsCancellationRequested)
-                    return;
-
-                // Publish live result before disk persistence so queries see fresh data immediately.
-                lock (_gate)
-                {
-                    if (!IsEntryActiveLocked(entry))
-                        return;
-                    if (snapshot is not null)
+                    bool cold = entry.Snapshot.Count == 0;
+                    using var scan = new SftpCatalogScan(roots, (records, count) =>
                     {
-                        entry.Snapshot = snapshot;
-                        entry.Error = snapshot.Error;
-                    }
-                    else
-                    {
-                        // Never keep stale or inaccessible results after a failed scan.
-                        entry.Snapshot = SftpCatalogSnapshot.Empty;
-                        entry.Error = failureMessage ?? "Catalog scan failed.";
-                    }
-                }
-
-                if (snapshot is not null)
-                {
-                    if (entry.LastSaved is null || !snapshot.HasSameContentsAs(entry.LastSaved) || !File.Exists(entry.Identity.CachePath))
-                    {
-                        if (SftpCatalogStore.Save(
-                            entry.Identity,
-                            snapshot,
-                            _storeGate,
-                            () => IsEntryActive(entry) && !entryToken.IsCancellationRequested,
-                            entryToken))
+                        lock (_gate)
                         {
-                            entry.LastSaved = snapshot;
+                            if (!IsEntryActiveLocked(entry)) return;
+                            entry.Scanned = count;
+                            if (cold) entry.Snapshot = new(records.ToArray(), count, null, DateTime.UtcNow);
                         }
-                    }
-                }
-                else if (deleteCacheOnFailure)
-                {
-                    entry.LastSaved = null;
-                    SftpCatalogStore.DeleteExact(
-                        entry.Identity.CachePath,
-                        _storeGate,
-                        () => IsEntryActive(entry) && !entryToken.IsCancellationRequested);
-                }
-
-                bool keepRunning;
-                SynchronizationContext? uiContext;
-                lock (_gate)
-                {
-                    if (!IsEntryActiveLocked(entry))
-                        return;
-                    keepRunning = entry.RefreshRequested;
-                    if (!keepRunning)
-                    {
-                        entry.Building = false;
-                        entry.WorkerRunning = false;
-                        workerCleared = true;
-                    }
-                    uiContext = entry.UiContext;
-                }
-
-                NotifyChanged(entry.Alias, uiContext, entry.Generation);
-
-                if (!keepRunning)
+                        NotifyChanged(entry.Alias, entry.UiContext, entry.Generation);
+                    });
+                    var locations = await BuildAsync(entry, scan, cold, failures < 2, token).ConfigureAwait(false);
+                    await WatchAsync(entry, roots, scan, locations, token).ConfigureAwait(false);
                     return;
-            }
-        }
-        catch (OperationCanceledException) when (entryToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            SynchronizationContext? uiContext = null;
-            bool notify = false;
-            lock (_gate)
-            {
-                if (IsEntryActiveLocked(entry))
+                }
+                catch (Exception ex) when (ex is SshException or IOException or SocketException or InvalidOperationException
+                    or TimeoutException or OperationCanceledException or InvalidDataException)
                 {
-                    entry.Snapshot = SftpCatalogSnapshot.Empty;
-                    entry.Error = string.IsNullOrWhiteSpace(ex.Message) ? "Catalog scan failed." : ex.Message;
-                    entry.Building = false;
-                    entry.RefreshRequested = false;
-                    uiContext = entry.UiContext;
-                    notify = true;
+                    if (token.IsCancellationRequested || !entry.Site.IsConnected) return;
+                    lock (_gate)
+                    {
+                        if (!IsEntryActiveLocked(entry)) return;
+                        entry.Failure = ex.Message;
+                        entry.PendingChange = false;
+                        entry.Building = false;
+                    }
+                    NotifyChanged(entry.Alias, entry.UiContext, entry.Generation);
+                    await Task.Delay(TimeSpan.FromSeconds(++failures == 1 ? 3 : 30), token).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (!IsEntryActiveLocked(entry)) return;
+                        entry.Building = true;
+                        entry.Scanned = 0;
+                    }
                 }
             }
-            if (notify)
-                NotifyChanged(entry.Alias, uiContext, entry.Generation);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            if (!workerCleared)
+            lock (_gate)
             {
-                bool disposeCts;
-                lock (_gate)
-                {
-                    entry.WorkerRunning = false;
-                    if (!entry.Stopped)
-                        entry.Building = false;
-                    disposeCts = entry.Stopped || _disposed;
-                }
-                if (disposeCts)
-                    entry.Cts.Dispose();
+                entry.Stopped = true;
+                entry.Building = entry.PendingChange = false;
             }
+            entry.Wake.Dispose();
+            entry.Cts.Dispose();
         }
     }
 
-    private static async Task<SftpCatalogSnapshot> WalkAsync(SftpSite site, string root, CancellationToken token)
+    private async Task<Dictionary<string, int>> BuildAsync(CatalogEntry entry, SftpCatalogScan scan, bool cold,
+        bool allowExec, CancellationToken token)
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal) { root };
-        var queue = new Queue<(string Path, int Depth)>();
-        queue.Enqueue((root, 0));
+        var original = await scan.RunAsync(entry.Site, token, allowExec).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        bool save = cold || !original.HasSameContentsAs(entry.Snapshot) || !File.Exists(entry.Identity.CachePath);
+        var locations = new Dictionary<string, int>(original.DirectoryCount, StringComparer.Ordinal);
+        Publish(entry, original.ForChanges(locations, token), building: false, scan);
+        if (save) Persist(entry, original, token);
+        return locations;
+    }
 
-        var directories = new List<IndexDirectory>();
-        var packed = new StringBuilder();
-        int totalEntries = 0;
-        int visitedDirs = 0;
-        int deniedDirs = 0;
-        bool truncated = false;
-
-        while (queue.Count > 0)
+    private async Task WatchAsync(CatalogEntry entry, string[] roots, SftpCatalogScan scan,
+        Dictionary<string, int> locations, CancellationToken token)
+    {
+        var poller = scan.Streaming ? null : new SftpCatalogPoller(entry.Site, roots, entry.Snapshot);
+        long checkpoint = Environment.TickCount64;
+        bool dirty = false;
+        while (entry.Site.IsConnected)
         {
+            int interval = scan.Streaming ? (scan.Repairing > 0 ? 100 : 600) : 2000;
+            await entry.Wake.WaitAsync(interval, token).ConfigureAwait(false);
+            string[] urgent;
+            lock (_gate)
+            {
+                if (!IsEntryActiveLocked(entry)) return;
+                urgent = entry.Urgent.ToArray();
+                entry.Urgent.Clear();
+            }
+
+            var changes = poller == null ? scan.Poll(urgent, token) : await poller.PollAsync(urgent, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if (visitedDirs >= MaxDirectories || totalEntries >= MaxEntries)
+            var previous = entry.Snapshot;
+            var next = previous.Apply(locations, changes, roots, scan.Gaps, token);
+            if (next != previous)
             {
-                truncated = true;
-                break;
+                Publish(entry, next, building: false, scan);
+                dirty = true;
             }
-
-            var (dirPath, depth) = queue.Dequeue();
-            visitedDirs++;
-
-            IReadOnlyList<SftpEntry> entries;
-            try
+            lock (_gate)
             {
-                entries = await site.ListAsync(dirPath, token).ConfigureAwait(false);
+                if (!IsEntryActiveLocked(entry)) return;
+                if (entry.Urgent.Count == 0) entry.PendingChange = false;
             }
-            catch (OperationCanceledException)
+            // Do not rewrite a multi-hundred-MB cache for each experiment output.
+            // Reconnection always reconciles from the server, even after an abrupt exit.
+            if (dirty && Environment.TickCount64 - checkpoint >= 300_000)
             {
-                throw;
+                Persist(entry, next, token);
+                dirty = false;
+                checkpoint = Environment.TickCount64;
             }
-            catch (Exception ex) when (dirPath != root && !IsFatalConnectionError(ex, site))
-            {
-                if (ex is SftpPathNotFoundException)
-                    continue;
-                if (ex is SshException or UnauthorizedAccessException)
-                {
-                    deniedDirs++;
-                    continue;
-                }
-                throw;
-            }
-
-            token.ThrowIfCancellationRequested();
-            packed.Clear();
-            int dirCount = 0;
-            for (int i = 0; i < entries.Count; i++)
-            {
-                var item = entries[i];
-                if (!SftpPath.ValidName(item.Name) || item is { IsDirectory: true, Name: SftpFileOps.TrashName })
-                    continue;
-                if (totalEntries >= MaxEntries)
-                {
-                    truncated = true;
-                    break;
-                }
-
-                IndexDirectory.Append(packed, item.Name, item.IsDirectory);
-                dirCount++;
-                totalEntries++;
-
-                if (item.IsDirectory && !item.IsLink && !IsExcludedDirectory(dirPath, item.Name))
-                {
-                    if (depth + 1 > MaxDepth)
-                    {
-                        truncated = true;
-                        continue;
-                    }
-                    string childPath = SftpPath.Join(dirPath, item.Name);
-                    if (visited.Add(childPath))
-                        queue.Enqueue((childPath, depth + 1));
-                }
-            }
-
-            directories.Add(new IndexDirectory(dirPath, packed.ToString(), dirCount));
         }
-
-        string? error = FormatPartialError(totalEntries, deniedDirs, truncated);
-        return new SftpCatalogSnapshot(directories.ToArray(), totalEntries, error, DateTime.UtcNow);
     }
 
-    private static bool IsExcludedDirectory(string parentPath, string name) =>
-        ExcludedDirectoryNames.Contains(name)
-        || (parentPath.Length == 1 && parentPath[0] == '/' && ExcludedRootMounts.Contains(name));
-
-    private static bool IsFatalConnectionError(Exception ex, SftpSite site) =>
-        !site.IsConnected
-        || ex is SshConnectionException or SshOperationTimeoutException
-            or SocketException or IOException or ObjectDisposedException;
-
-    private static string? FormatPartialError(int entryCount, int deniedDirs, bool truncated)
+    private void Publish(CatalogEntry entry, SftpCatalogSnapshot snapshot, bool building, SftpCatalogScan? scan = null)
     {
-        if (truncated && deniedDirs > 0)
-            return $"Partial catalog: limit reached ({entryCount:N0} items); {deniedDirs} folder(s) could not be read.";
-        if (truncated)
-            return $"Partial catalog: limit reached ({entryCount:N0} items).";
-        if (deniedDirs > 0)
-            return $"Partial catalog: {deniedDirs} folder(s) could not be read.";
-        return null;
+        lock (_gate)
+        {
+            if (!IsEntryActiveLocked(entry)) return;
+            entry.Snapshot = snapshot;
+            entry.Failure = null;
+            entry.Building = building;
+            entry.Watches = scan?.Watches ?? 0;
+            entry.Tracked = scan?.Tracked ?? 0;
+            if (!building) entry.Scanned = snapshot.Count;
+        }
+        NotifyChanged(entry.Alias, entry.UiContext, entry.Generation);
     }
 
-    private long NextGenerationLocked(string alias)
-    {
-        long generation = ++_nextGeneration;
-        _generations[alias] = generation;
-        return generation;
-    }
+    private void Persist(CatalogEntry entry, SftpCatalogSnapshot snapshot, CancellationToken token) =>
+        SftpCatalogStore.Save(entry.Identity, snapshot, _storeGate, () => IsEntryActive(entry) && !token.IsCancellationRequested, token);
 
     private bool IsEntryActive(CatalogEntry entry)
     {
@@ -568,6 +367,13 @@ internal sealed class SftpCatalog : IDisposable
 
     private bool IsEntryActiveLocked(CatalogEntry entry) =>
         !_disposed && !entry.Stopped && _entries.TryGetValue(entry.Alias, out var current) && ReferenceEquals(current, entry);
+
+    private long NextGenerationLocked(string alias)
+    {
+        long generation = ++_nextGeneration;
+        _generations[alias] = generation;
+        return generation;
+    }
 
     private bool IsCurrentGeneration(string alias, long generation)
     {
@@ -607,14 +413,10 @@ internal sealed class SftpCatalog : IDisposable
         handler?.Invoke(alias);
     }
 
-    private static void CancelAndMaybeDispose(CancellationTokenSource? cts, bool disposeNow)
+    private static void Cancel(CancellationTokenSource? cts)
     {
-        if (cts is null)
-            return;
-        try { cts.Cancel(); }
+        try { cts?.Cancel(); }
         catch (ObjectDisposedException) { }
-        if (disposeNow)
-            cts.Dispose();
     }
 
     private sealed class CatalogEntry(
@@ -626,16 +428,20 @@ internal sealed class SftpCatalog : IDisposable
     {
         internal string Alias { get; } = alias;
         internal long Generation { get; } = generation;
-        internal SftpSite Site { get; set; } = site;
+        internal SftpSite Site { get; } = site;
         internal SftpCatalogIdentity Identity { get; } = identity;
         internal SynchronizationContext? UiContext { get; set; } = uiContext;
         internal CancellationTokenSource Cts { get; } = new();
         internal SftpCatalogSnapshot Snapshot { get; set; } = SftpCatalogSnapshot.Empty;
-        internal SftpCatalogSnapshot? LastSaved { get; set; }
-        internal string? Error { get; set; }
-        internal bool Building { get; set; }
-        internal bool WorkerRunning { get; set; }
-        internal bool RefreshRequested { get; set; }
+        internal SemaphoreSlim Wake { get; } = new(0, 1);
+        internal HashSet<string> Urgent { get; } = new(StringComparer.Ordinal);
+        internal string? LastFolder { get; set; }
+        internal int Watches { get; set; }
+        internal int Tracked { get; set; }
+        internal int Scanned { get; set; }
+        internal string? Failure { get; set; }
+        internal bool Building { get; set; } = true;
+        internal bool PendingChange { get; set; }
         internal bool Stopped { get; set; }
     }
 }

@@ -258,7 +258,8 @@ public sealed partial class MainForm
                 }
                 loads.Add(browser.LoadAsync(site, next, browser == source && source.LocationPath == originalLocation ? reveal : null, remember: false));
             }
-            if (site.Profile.IndexEnabled) Servers.Catalog.Refresh(site);
+            Servers.Catalog.CheckFolder(site, directory, changed: true);
+            if (destination != null) Servers.Catalog.CheckFolder(site, destination, changed: true);
             await Task.WhenAll(loads);
         }
         if (IsDisposed || Disposing) return;

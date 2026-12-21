@@ -86,6 +86,23 @@ public sealed partial class ExplorerPane
         return item;
     }
 
+    internal void AddSearchFolderAction(ToolStripItemCollection menu, SftpBrowser browser)
+    {
+        if (Servers == null || browser.Connection is not { } site || browser.InTrash) return;
+        string path = browser.LocationPath.Path;
+        if (site.Searches(path)) return;
+        var item = new ToolStripMenuItem(text.T(path == "/" ? "Include entire server in search" : "Include current folder in search"))
+        {
+            Name = "ServerIncludeFolder", ToolTipText = text.T("Index names and paths on this PC: {0}", path)
+        };
+        item.Click += (_, _) =>
+        {
+            if (browser == ActiveRemote && browser.Connection == site && browser.LocationPath.Path == path)
+                Servers.IncludeFolder(this, text, site, path);
+        };
+        menu.Add(item);
+    }
+
     private void PopulateServerMenu(SftpBrowser browser)
     {
         var menu = serverFileMenu;
@@ -157,6 +174,7 @@ public sealed partial class ExplorerPane
         {
             if (site.PendingChange == pending) pending.Cancel();
         });
+        if (!browser.HasSelection) AddSearchFolderAction(menu.Items, browser);
         if (!browser.InTrash) menu.Items.Add(ServerDotfilesItem());
         Item("Refresh", "F5", true, RefreshFolder);
         Theme.Apply(menu);

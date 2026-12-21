@@ -35,6 +35,8 @@ internal static class SftpProfileStore
         public string? KeyFile { get; init; } = "";
         public string? Fingerprint { get; init; } = "";
         public bool IndexEnabled { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SearchPaths { get; init; }
     }
 
     internal static string SidecarPath(string sessionPath)
@@ -108,7 +110,8 @@ internal static class SftpProfileStore
                 record.StartPath,
                 record.KeyFile,
                 record.Fingerprint,
-                record.IndexEnabled);
+                record.IndexEnabled,
+                record.SearchPaths ?? "");
 
             if (ValidateProfileError(profile) is { } reason)
                 throw new InvalidDataException($"Invalid SFTP profile '{record.Alias}': {reason}");
@@ -146,7 +149,8 @@ internal static class SftpProfileStore
                 StartPath = profile.StartPath,
                 KeyFile = profile.KeyFile,
                 Fingerprint = profile.Fingerprint,
-                IndexEnabled = profile.IndexEnabled
+                IndexEnabled = profile.IndexEnabled,
+                SearchPaths = profile.SearchPaths.Length == 0 ? null : profile.SearchPaths
             });
         }
 
@@ -160,6 +164,8 @@ internal static class SftpProfileStore
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 JsonSerializer.Serialize(stream, document, JsonOptions);
+                if (stream.Position > MaxDocumentBytes)
+                    throw new InvalidDataException("SFTP profile file exceeds the maximum allowed size.");
                 stream.Flush(flushToDisk: true);
             }
 
@@ -191,6 +197,8 @@ internal static class SftpProfileStore
             return "Invalid username.";
         if (!IsValidStartPath(profile.StartPath))
             return "Start path must be '.' or an absolute POSIX path.";
+        if (!TryNormalizeSearchPaths(profile.SearchPaths, out _))
+            return "Search folders must be absolute POSIX paths without '..' or trash folders.";
         if (!IsValidKeyFile(profile.KeyFile))
             return "Invalid private key path.";
         if (!IsValidFingerprint(profile.Fingerprint))
@@ -239,6 +247,25 @@ internal static class SftpProfileStore
             if (char.IsControl(c))
                 return false;
         }
+        return true;
+    }
+
+    internal static bool TryNormalizeSearchPaths(string? input, out string normalized)
+    {
+        normalized = "";
+        if (string.IsNullOrEmpty(input)) return true;
+        if (input.Length > 32767) return false;
+        var paths = new List<string>();
+        foreach (string line in input.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            // Spaces are legal POSIX filename characters. Never broaden a path by trimming them.
+            if (!line.StartsWith('/') || !IsValidStartPath(line) || line.Split('/').Contains("..")) return false;
+            string path = SftpPath.Normalize(line);
+            if (SftpPath.InTrash(path)) return false;
+            if (!paths.Contains(path, StringComparer.Ordinal)) paths.Add(path);
+        }
+        normalized = string.Join('\n', paths);
         return true;
     }
 

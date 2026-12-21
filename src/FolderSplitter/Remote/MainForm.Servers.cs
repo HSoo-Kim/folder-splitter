@@ -106,6 +106,8 @@ public sealed partial class MainForm
                     actions.Add(text.T("Search on {0}", profile.Alias), null, (_, _) => pane.SearchServer(profile.Alias));
                     actions.Add(text.T("Refresh search index"), null, (_, _) => Servers.Catalog.Refresh(site));
                 }
+                if (pane.ActiveRemote is { CanTransfer: true, InTrash: false } browser && browser.Connection == site)
+                    pane.AddSearchFolderAction(actions, browser);
                 actions.Add(text.T("Disconnect server"), null, (_, _) => Servers.Disconnect(profile.Alias));
             }
             actions.Add(new ToolStripSeparator());
@@ -135,6 +137,12 @@ public sealed partial class MainForm
             return;
         }
         if (!Servers.Save(this, text, edited)) return;
+        if (current != null && Servers.Connected(current.Alias) is { } site &&
+            current with { IndexEnabled = edited.IndexEnabled, SearchPaths = edited.SearchPaths } == edited)
+        {
+            Servers.ChangeSearch(site, edited);
+            return;
+        }
         if (current != null) Servers.Disconnect(current.Alias, forget: true);
         RefreshServers();
         if (current == null) _ = OpenServerAsync(pane, edited);
@@ -292,7 +300,7 @@ public sealed partial class MainForm
                     if (tab.Remote is { } browser && browser.Connection == to && browser.LocationPath.Path == directory) browser.Reload();
             if (to == null && pane.ActiveView is { } host && host.LocationPath.Equals(directory, StringComparison.OrdinalIgnoreCase)) host.RefreshFolder();
         }
-        if (to?.Profile.IndexEnabled == true && to.IsConnected) Servers.Catalog.Refresh(to);
+        if (to?.IsConnected == true) Servers.Catalog.CheckFolder(to, directory, changed: true);
         if (done) Active.ReportTransfer(to == null ? "Downloaded from {0}" : from == null ? "Uploaded to {0}" : "Copied to {0}",
             (to ?? from)!.Profile.Alias);
         FileOperationFinished?.Invoke(done, null);

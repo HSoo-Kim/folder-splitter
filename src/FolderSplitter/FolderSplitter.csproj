@@ -11,7 +11,7 @@
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
     <AssemblyName>FolderSplitter</AssemblyName>
     <RootNamespace>QuadExplorer</RootNamespace>
-    <Version>0.10.0</Version>
+    <Version>0.10.1</Version>
     <CETCompat>false</CETCompat>
     <Product>Folder Splitter</Product>
     <Description>A native Windows file manager with independent tabbed panes.</Description>
@@ -20,6 +20,7 @@
   <ItemGroup>
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <EmbeddedResource Include="Assets/app.ico" LogicalName="QuadExplorer.AppIcon" />
+    <EmbeddedResource Include="Remote/catalog.py" LogicalName="QuadExplorer.Remote.catalog.py" />
     <InternalsVisibleTo Include="QuadExplorer.UiTests" />
   </ItemGroup>
 </Project>

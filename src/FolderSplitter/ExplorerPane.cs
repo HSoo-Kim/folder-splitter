@@ -409,13 +409,10 @@ public sealed partial class ExplorerPane : UserControl
             string? message = null;
             if (SftpWorkspace.Scoped(input, out string alias, out string term))
             {
-                if (hits.Count == 0) message = SearchNotice(alias, term) ?? text.T("No matches on {0}.", alias);
-                if (Servers?.Catalog is { } catalog && catalog.Count(alias) > 0 && catalog.Error(alias) != null)
-                {
-                    string partial = text.T("Partial index · {0:N0} items", catalog.Count(alias)) + "  ·  " + text.T("Narrow the start folder in server settings (Ctrl+K).");
-                    if (message != null) message += "  |  " + partial;
-                    else footer = footer is { } note ? (note.Kind, note.Text + "  |  " + partial) : (CandidateFooter.Limit, partial);
-                }
+                string? notice = IndexNotice(alias);
+                if (hits.Count == 0) message = SearchNotice(alias, term) ?? notice ?? text.T("No matches on {0}.", alias);
+                else if (notice != null)
+                    footer = footer is { } note ? (note.Kind, note.Text + "  |  " + notice) : (CandidateFooter.Limit, notice);
             }
             candidates.Present(address, hits.Count <= limit ? hits : hits.Take(limit).ToArray(), message, footer, select);
             CandidatesUpdated?.Invoke(this, EventArgs.Empty);

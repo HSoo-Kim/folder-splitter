@@ -289,8 +289,8 @@ internal static class SftpConnector
             string absoluteRoot = await ResolveStartPathAsync(client, profile.StartPath, connectCts.Token, token).ConfigureAwait(false);
 
             var connectedProfile = profile with { Fingerprint = finalFingerprint };
-            var hashClient = await OpenHashClientAsync(connectedProfile, authMethods, token).ConfigureAwait(false);
-            var site = new SftpSite(connectedProfile, client, absoluteRoot, hashClient);
+            var commands = await OpenCommandClientAsync(connectedProfile, authMethods, token).ConfigureAwait(false);
+            var site = new SftpSite(connectedProfile, client, absoluteRoot, commands);
             transferredOwnership = true;
             return site;
         }
@@ -311,7 +311,7 @@ internal static class SftpConnector
 
     // SSH.NET exposes exec only on SshClient. Authenticate it while the sign-in
     // material is still available; never retain a secret or a reconnect callback.
-    private static async Task<SshClient?> OpenHashClientAsync(SftpProfile profile, AuthenticationMethod[] auth, CancellationToken token)
+    private static async Task<SshClient?> OpenCommandClientAsync(SftpProfile profile, AuthenticationMethod[] auth, CancellationToken token)
     {
         var timeout = TimeSpan.FromSeconds(5);
         var client = new SshClient(new ConnectionInfo(profile.Host, profile.Port, profile.User, auth) { Timeout = timeout })

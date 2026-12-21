@@ -256,6 +256,8 @@ internal static partial class Program
                 finally { Application.Idle -= InspectMismatch; }
                 using (var pinned = await SftpConnector.OpenAsync(site.Profile, password, _ => prompted = true, default))
                     Check(!prompted && pinned.IsConnected, "Verified host pin permits reconnection without prompting");
+                await ServerSearchScopeChecks(form, ui, root, site.Profile, password, Capture);
+                await ServerWatchChecks(root, tree, site.Profile, password);
                 Check(workspace.Save(form, new UiText(), site.Profile) && SftpProfileStore.Load(session).Any(p => p == site.Profile)
                     && Directory.EnumerateFiles(root, "*.json").All(path => !File.ReadAllText(path).Contains(password)), "Profile persists pin but no password");
                 workspace.Register(site);
@@ -293,7 +295,9 @@ internal static partial class Program
                 using var scanDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
                 while (workspace.Catalog.IsBuilding("Lab")) await Task.Delay(10, scanDeadline.Token);
                 StopSampling("SCAN");
-                Check(tickDelays.Count > 0 && workspace.Catalog.Count("Lab") == 50000, "UI pumps real WM_TIMER messages while listing 50,000 metadata entries");
+                const int labExpectedEntries = 50018; // 50,010 generated CSVs + 7 fixture entries + the search root
+                Check(tickDelays.Count > 0 && workspace.Catalog.Count("Lab") == labExpectedEntries && workspace.Catalog.Error("Lab") == null,
+                    $"UI pumps real WM_TIMER messages while listing all {labExpectedEntries:N0} metadata entries");
                 var navTimes = new List<double>();
                 for (int i = 0; i < 10; i++)
                 {
@@ -388,9 +392,9 @@ internal static partial class Program
                 foreach (string alias in new[] { profile.Alias, second.Alias })
                 {
                     while (workspace.Catalog.IsBuilding(alias)) await Task.Delay(15, timeout.Token);
-                    Check(alias == second.Alias ? workspace.Catalog.Count(alias) == 50000 && workspace.Catalog.Error(alias)?.Contains("limit reached") == true :
-                        workspace.Catalog.Count(alias) == 4 && workspace.Catalog.Error(alias) == null,
-                        $"{alias} scans selected subtree: {workspace.Catalog.Count(alias)} indexed, error={workspace.Catalog.Error(alias) ?? "none"}");
+                    int expectedCount = alias == second.Alias ? labExpectedEntries : 5;
+                    Check(workspace.Catalog.Count(alias) == expectedCount && workspace.Catalog.Error(alias) == null,
+                        $"{alias} scans full selected subtree: {workspace.Catalog.Count(alias)} indexed, error={workspace.Catalog.Error(alias) ?? "none"}");
                 }
                 var question = "121.5:train.py";
                 Check((await workspace.QueryAsync(question, [], 50, default)) is [{ FullPath: "sftp://121.5/projects/results/2026/train.py" }], "Alias plus file name matches exactly one server");
@@ -412,10 +416,11 @@ internal static partial class Program
                         throw new InvalidOperationException($"Invalid search limit or origin: {left.SearchCandidates.Count}");
                 }
                 wideTimes.Sort();
-                Console.WriteLine($"SFTP_WIDE_POPUP catalog=50000 visible_candidates=50 samples=20 median_ms={wideTimes[9]:F1} p95_ms={wideTimes[18]:F1} max_ms={wideTimes[19]:F1} includes_debounce_ms=25");
-                await Search(left, address, "Lab:sample-00001.csv");
-                Check(left.SearchCandidates.Count == 1, "A partial index warning does not displace a real scoped result");
-                Capture("partial-search", form.OwnedForms.OfType<AddressCandidates>().Single(popup => popup.Visible));
+                Console.WriteLine($"SFTP_WIDE_POPUP catalog={workspace.Catalog.Count("Lab")} visible_candidates=50 samples=20 median_ms={wideTimes[9]:F1} p95_ms={wideTimes[18]:F1} max_ms={wideTimes[19]:F1} includes_debounce_ms=25");
+                await Search(left, address, "Lab:sample-50009.csv");
+                Check(left.SearchCandidates is [{ FullPath: "sftp://Lab/projects/catalog/batch/csv/sample-50009.csv" }],
+                    "Full Lab index finds the last generated CSV entry without truncation");
+                Capture("large-search", form.OwnedForms.OfType<AddressCandidates>().Single(popup => popup.Visible));
                 var popupTimes = new List<double>();
                 for (int sample = 0; sample < 10; sample++)
                 {
@@ -704,7 +709,7 @@ internal static partial class Program
                     while (right.ActiveRemote?.ItemCount != 1) await Task.Delay(10, tabsDeadline.Token);
                     if (cycle == 1)
                     {
-                        await CaptureComparison("partial-index");
+                        await CaptureComparison("full-index");
                         Check(copySelection.Placement == ToolStripItemPlacement.Main && !copySelection.Enabled && copySelection.Visible,
                             "Connected server without selection keeps the disabled download action on the main toolbar");
                         var rows = (ListView)right.ActiveRemote!.DropSurface;
@@ -776,6 +781,30 @@ internal static partial class Program
                 while (!browser.CanTransfer) await Task.Delay(10, recovery.Token);
                 Check(browser.ItemCount == 1000 && browser.LocationPath.Path == "/many" && browser.SelectedPaths.Count == 0,
                     "Reconnect button restores the disconnected folder, not an old selection or the login root");
+                var connected = browser.Connection!;
+                async Task IncludeHere()
+                {
+                    var list = (ListView)browser.DropSurface;
+                    list.ContextMenuStrip!.Show(list, new Point(16, 20));
+                    var menu = TgVisibleMenu(ui.T("Show hidden server items"));
+                    var add = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Name == "ServerIncludeFolder");
+                    add.PerformClick();
+                    menu.Close();
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    while (workspace.Catalog.IsBuilding(profile.Alias)) await Task.Delay(15, deadline.Token);
+                }
+                await IncludeHere();
+                Check(browser.Connection == connected && connected.Root == "/projects" && browser.LocationPath.Path == "/many"
+                    && workspace.Find(profile.Alias)!.SearchPaths.Split('\n').ToHashSet().SetEquals(["/projects", "/many"])
+                    && (await workspace.QueryAsync("121.5:result-0192.csv", [], 10, default)) is [{ FullPath: "sftp://121.5/many/result-0192.csv" }]
+                    && (await workspace.QueryAsync("121.5:outside.txt", [], 10, default)).Count == 0,
+                    "Include current folder keeps the connection, start folder and existing search scope");
+                await browser.LoadAsync(connected, "/");
+                await IncludeHere();
+                Check(workspace.Find(profile.Alias)!.SearchPaths == "/" && connected.Root == "/projects"
+                    && (await workspace.QueryAsync("121.5:outside.txt", [], 10, default)) is [{ FullPath: "sftp://121.5/outside.txt" }]
+                    && (await workspace.QueryAsync("121.5:result-0192.csv", [], 10, default)).Count == 1,
+                    "Selecting the server root includes files outside the start folder exactly once");
                 workspace.Catalog.Refresh(other);
                 workspace.Disconnect("Lab", forget: true);
                 Check(!other.IsConnected && (await workspace.QueryAsync("Lab:train", [], 50, default)).Count == 0, "Explicit disconnect also removes results during refresh");
@@ -787,5 +816,98 @@ internal static partial class Program
         Application.Run(form);
         Console.WriteLine($"SFTP_RESULT checks={checks} failures={failures}");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static async Task ServerSearchScopeChecks(MainForm form, UiText ui, string root,
+        SftpProfile pinnedSource, string password, Action<string, Form?> capture)
+    {
+        Check(SftpProfileStore.TryNormalizeSearchPaths("/Work #5%/한글\r\n\n/Data/\n/data\n/Data", out string paths)
+            && paths == "/Work #5%/한글\n/Data\n/data", "POSIX search folders preserve spaces, Unicode, punctuation and case");
+        const string scopeAlias = "Scope";
+        string scopeSession = Path.Join(root, "scope.json");
+        var baseProfile = pinnedSource with
+        {
+            Alias = scopeAlias,
+            StartPath = "/projects",
+            KeyFile = "",
+            IndexEnabled = false,
+            SearchPaths = ""
+        };
+        SftpProfileStore.Save(scopeSession, [baseProfile]);
+
+        form.BeginInvoke(() =>
+        {
+            var edit = Application.OpenForms.OfType<SftpProfileDialog>().Single();
+            var indexEnabled = (CheckBox)edit.Controls.Find("SftpIndexEnabled", true).Single();
+            var searchPaths = (TextBox)edit.Controls.Find("SftpSearchPaths", true).Single();
+            var save = (Button)edit.Controls.Find("SftpSave", true).Single();
+            indexEnabled.Checked = true;
+            searchPaths.Text = "projects";
+            Check(!save.Enabled, "Relative search path disables Save in SftpProfileDialog");
+            searchPaths.Text = "/projects/../many";
+            Check(!save.Enabled, "Parent traversal in search paths disables Save in SftpProfileDialog");
+            searchPaths.Text = "/projects\r\n/many";
+            Check(save.Enabled, "Valid absolute search paths enable Save in SftpProfileDialog");
+            edit.PerformLayout();
+            capture("search-folders", edit);
+            searchPaths.Text = "\r\n/projects\r\n\r\n/many\r\n/projects\r\n";
+            Check(save.Enabled, "Blank lines and duplicate search paths remain saveable in SftpProfileDialog");
+            if (save.Enabled) save.PerformClick();
+            else edit.Close();
+        });
+        var edited = SftpProfileDialog.Edit(form, ui, baseProfile, [baseProfile]);
+        var expectedMulti = baseProfile with { IndexEnabled = true, SearchPaths = "/projects\n/many" };
+        Check(edited == expectedMulti, "SftpProfileDialog saves normalized multi-root SearchPaths and preserves profile fields");
+        if (edited is null) return;
+
+        SftpProfileStore.Save(scopeSession, [edited]);
+        var reloaded = SftpProfileStore.Load(scopeSession).Single();
+        Check(reloaded == expectedMulti, "Saved profile retains the chosen search folders");
+
+        using var scopeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        async Task WaitCatalogAsync(SftpCatalog catalog)
+        {
+            while (catalog.IsBuilding(scopeAlias))
+                await Task.Delay(15, scopeDeadline.Token);
+        }
+        using var site = await SftpConnector.OpenAsync(reloaded, password, _ => false, scopeDeadline.Token);
+        using var catalog = new SftpCatalog(scopeSession);
+        bool Has(string name, string path) => catalog.Query(name, scopeAlias, 50, false, default) is [var hit]
+            && hit.FullPath == "sftp://Scope" + path;
+        bool Absent(string name) => catalog.Query(name, scopeAlias, 50, false, default).Count == 0;
+        catalog.Start(site);
+        await WaitCatalogAsync(catalog);
+        Check(catalog.Error(scopeAlias) == null && Has("many", "/many") && Has("train.py", "/projects/results/2026/train.py")
+            && Has("result-0192.csv", "/many/result-0192.csv") && Absent("outside.txt"),
+            "Both configured trees are searchable, without exposing sibling files");
+
+        site.SetSearchScope(reloaded with { SearchPaths = "/projects\n/many\n/projects/results\n/missing-search-root" });
+        catalog.Refresh(site);
+        await WaitCatalogAsync(catalog);
+        Check(catalog.Status(scopeAlias).Gaps is { Skipped: 1, Limited: false }
+            && Has("train.py", "/projects/results/2026/train.py") && Has("result-0999.csv", "/many/result-0999.csv")
+            && Has("results", "/projects/results") && Absent("outside.txt"),
+            "A missing folder reports a partial index; overlapping folders never duplicate matches");
+
+        var narrowed = reloaded with { SearchPaths = "/many" };
+        site.SetSearchScope(narrowed);
+        catalog.Start(site);
+        await WaitCatalogAsync(catalog);
+        Check(site.Root == "/projects" && Has("result-0192.csv", "/many/result-0192.csv") && Absent("train.py"),
+            "Search folders override, rather than extend, the opening folder");
+        catalog.Stop(scopeAlias);
+
+        using var reconnect = await SftpConnector.OpenAsync(narrowed, password, _ => false, scopeDeadline.Token);
+        catalog.Start(reconnect);
+        await WaitCatalogAsync(catalog);
+        Check(Has("result-0192.csv", "/many/result-0192.csv") && Absent("train.py"), "Reconnect respects the narrowed search scope");
+        bool leaked = false;
+        reconnect.SetSearchScope(reloaded with { SearchPaths = "" });
+        catalog.Changed += _ => leaked |= !Absent("result-0192.csv");
+        catalog.Start(reconnect);
+        await WaitCatalogAsync(catalog);
+        await NativeAppearanceDispatch(form);
+        Check(!leaked && Has("train.py", "/projects/results/2026/train.py") && Absent("result-0192.csv"),
+            "Clearing the scope restores the start folder without reusing a different scope's cache");
     }
 }

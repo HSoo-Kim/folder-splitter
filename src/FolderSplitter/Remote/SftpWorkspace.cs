@@ -127,6 +127,30 @@ internal sealed class SftpWorkspace : IPathSearchBackend
         SiteChanged?.Invoke(site.Profile.Alias);
     }
 
+    internal void ChangeSearch(SftpSite site, SftpProfile updated)
+    {
+        // The authenticated connection and any open editors outlive scope changes.
+        site.SetSearchScope(updated);
+        if (updated.IndexEnabled) Catalog.Start(site);
+        else Catalog.Stop(updated.Alias, forget: true);
+        UpdateSources();
+        SiteChanged?.Invoke(updated.Alias);
+    }
+
+    internal void IncludeFolder(IWin32Window owner, UiText text, SftpSite site, string path)
+    {
+        if (Connected(site.Profile.Alias) != site || site.Searches(path) || SftpPath.InTrash(path)) return;
+        var existing = site.Profile.IndexEnabled ? site.SearchRoots.Where(p => !SftpTransfer.IsSameOrDescendantPosix(path, p)) : [];
+        if (!SftpProfileStore.TryNormalizeSearchPaths(string.Join('\n', existing.Prepend(path)), out string paths))
+        {
+            MessageBox.Show(owner, text.T("Check search folders in server settings (Ctrl+K)."),
+                text.T("SFTP servers"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var updated = site.Profile with { IndexEnabled = true, SearchPaths = paths };
+        if (Save(owner, text, updated)) ChangeSearch(site, updated);
+    }
+
     internal void Disconnect(string alias, bool forget = false)
     {
         Catalog.Stop(alias, forget);

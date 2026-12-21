@@ -4,7 +4,15 @@ namespace QuadExplorer;
 
 // Only profile metadata and the host key pin may be saved. Secrets belong to the connect operation.
 internal sealed record SftpProfile(string Alias, string Host, int Port, string User, string StartPath = ".",
-    string KeyFile = "", string Fingerprint = "", bool IndexEnabled = false);
+    string KeyFile = "", string Fingerprint = "", bool IndexEnabled = false, string SearchPaths = "")
+{
+    internal string[] ResolveSearchRoots(string start)
+    {
+        if (!SftpProfileStore.TryNormalizeSearchPaths(SearchPaths, out string paths))
+            throw new InvalidDataException("Invalid search folders.");
+        return paths.Length == 0 ? [start] : paths.Split('\n');
+    }
+}
 
 internal sealed record SftpEntry(string Name, bool IsDirectory, long Size, DateTime ModifiedUtc, bool IsLink);
 
@@ -42,15 +50,26 @@ internal readonly record struct SftpPath(string Alias, string Path)
     internal static string Leaf(string path) => path[(path.LastIndexOf('/') + 1)..];
 }
 
-// One SFTP session and an optional pinned checksum connection per active profile.
-// A catalog walk yields the SFTP connection after each directory.
-internal sealed class SftpSite(SftpProfile profile, SftpClient client, string root, SshClient? hashClient) : IDisposable
+// The optional second, host-pinned connection can run independent SSH channels
+// without occupying the SFTP gate during a metadata scan.
+internal sealed class SftpSite(SftpProfile profile, SftpClient client, string root, SshClient? commands) : IDisposable
 {
-    private SshClient? checksums = hashClient;
+    private bool hashUnavailable;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
-    internal SftpProfile Profile { get; } = profile;
+    internal SftpProfile Profile { get; private set; } = profile;
     internal string Root { get; } = root;
+    internal string[] SearchRoots { get; private set; } = profile.ResolveSearchRoots(root);
+    internal SshClient? CatalogClient => commands;
+
+    internal void SetSearchScope(SftpProfile updated)
+    {
+        SearchRoots = updated.ResolveSearchRoots(Root);
+        Profile = updated;
+    }
+
+    internal bool Searches(string path) => Profile.IndexEnabled &&
+        SearchRoots.Any(folder => SftpTransfer.IsSameOrDescendantPosix(folder, path));
     internal bool IsConnected => !lifetime.IsCancellationRequested && client.IsConnected;
     internal CancellationToken Lifetime => lifetime.Token;
     internal bool TransportLost { get; private set; }
@@ -92,11 +111,33 @@ internal sealed class SftpSite(SftpProfile profile, SftpClient client, string ro
     // Called only inside UseAsync. Once exec is unavailable, use SFTP until reconnect.
     internal string? TryServerHash(string path, CancellationToken token)
     {
-        if (checksums is not { } ssh) return null;
-        string? digest = SftpServerHash.TryCompute(ssh, path, token);
-        if (digest == null)
-            Interlocked.Exchange(ref checksums, null)?.Dispose();
+        if (hashUnavailable || commands == null) return null;
+        string? digest = SftpServerHash.TryCompute(commands, path, token);
+        hashUnavailable = digest == null;
         return digest;
+    }
+
+    // The server's directory handle survives other requests. Yield between
+    // batches so a long background listing cannot monopolize foreground navigation.
+    internal async Task<bool> ReadNamesAsync(string path, Func<string, bool, bool> visit, CancellationToken token)
+    {
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            int batch = 0;
+            await foreach (var item in client.ListDirectoryAsync(path, token).ConfigureAwait(false))
+            {
+                if (!visit(item.Name, item.IsDirectory && !item.IsSymbolicLink)) return false;
+                if (++batch < 256) continue;
+                batch = 0;
+                gate.Release();
+                // Reacquire before disposing the enumerator or releasing in finally.
+                await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+            }
+            return true;
+        }
+        finally { gate.Release(); }
     }
 
     internal Task<IReadOnlyList<SftpEntry>> ListAsync(string path, CancellationToken cancellationToken) =>
@@ -117,7 +158,7 @@ internal sealed class SftpSite(SftpProfile profile, SftpClient client, string ro
         _ = Task.Run(() =>
         {
             try { client.Dispose(); }
-            finally { Interlocked.Exchange(ref checksums, null)?.Dispose(); }
+            finally { commands?.Dispose(); }
         });
     }
 }

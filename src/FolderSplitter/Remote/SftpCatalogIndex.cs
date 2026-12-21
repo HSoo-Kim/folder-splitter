@@ -13,7 +13,7 @@ internal sealed record SftpCatalogIdentity(
     int Port,
     string User,
     string Fingerprint,
-    string Root,
+    string Scope,
     string AliasKey,
     string CachePath)
 {
@@ -30,9 +30,6 @@ internal sealed record SftpCatalogIdentity(
     internal static string ComputeAliasKey(string alias) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("alias\0" + alias.ToUpperInvariant())))[..16];
 
-    internal static string NormalizeRoot(string root) =>
-        root.StartsWith('/') ? SftpPath.Normalize(root) : SftpPath.Normalize("/" + root);
-
     internal static SftpCatalogIdentity Create(string sessionPath, SftpSite site)
     {
         string sessionKey = Path.GetFullPath(sessionPath).ToUpperInvariant();
@@ -41,7 +38,7 @@ internal sealed record SftpCatalogIdentity(
         int port = site.Profile.Port;
         string user = site.Profile.User;
         string fingerprint = site.Profile.Fingerprint;
-        string root = NormalizeRoot(site.Root);
+        string scope = string.Join('\n', site.SearchRoots);
         string aliasKey = ComputeAliasKey(alias);
 
         using var buffer = new MemoryStream(256);
@@ -53,43 +50,46 @@ internal sealed record SftpCatalogIdentity(
             writer.Write(port);
             writer.Write(user);
             writer.Write(fingerprint);
-            writer.Write(root);
+            writer.Write(scope);
         }
         string endpointKey = Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)))[..32];
-        string cachePath = Path.Combine(SidecarDirectory(sessionPath), $"{aliasKey}-{endpointKey}.v1.catalog");
-        return new(sessionKey, alias, host, port, user, fingerprint, root, aliasKey, cachePath);
+        string cachePath = Path.Combine(SidecarDirectory(sessionPath), $"{aliasKey}-{endpointKey}.v2.catalog");
+        return new(sessionKey, alias, host, port, user, fingerprint, scope, aliasKey, cachePath);
     }
 
-    internal string[] Fields => [SessionKey, Alias, Host, Port.ToString(CultureInfo.InvariantCulture), User, Fingerprint, Root];
+    internal string[] Fields => [SessionKey, Alias, Host, Port.ToString(CultureInfo.InvariantCulture), User, Fingerprint, Scope];
 }
 
-internal sealed class SftpCatalogSnapshot
+internal sealed partial class SftpCatalogSnapshot
 {
     internal static readonly SftpCatalogSnapshot Empty = new([], 0, null, DateTime.MinValue);
 
-    internal IndexDirectory[] Directories { get; }
+    private readonly IndexDirectory[][] pages;
+    internal IEnumerable<IndexDirectory> Directories => pages.Length == 1 ? pages[0] : pages.SelectMany(static page => page);
+    internal int DirectoryCount { get; }
     internal int Count { get; }
-    internal string? Error { get; }
+    internal SftpCatalogGaps? Gaps { get; }
     internal DateTime BuiltUtc { get; }
 
-    internal SftpCatalogSnapshot(IndexDirectory[] directories, int count, string? error, DateTime builtUtc)
+    internal SftpCatalogSnapshot(IndexDirectory[] directories, int count, SftpCatalogGaps? gaps, DateTime builtUtc)
     {
-        Directories = directories;
+        pages = [directories];
+        DirectoryCount = directories.Length;
         Count = count;
-        Error = error;
+        Gaps = gaps;
         BuiltUtc = builtUtc;
     }
 
     internal bool HasSameContentsAs(SftpCatalogSnapshot other)
     {
-        if (Count != other.Count || !string.Equals(Error, other.Error, StringComparison.Ordinal))
+        if (Count != other.Count || Gaps != other.Gaps)
             return false;
-        if (Directories.Length != other.Directories.Length)
+        if (DirectoryCount != other.DirectoryCount || pages.Length != 1 || other.pages.Length != 1)
             return false;
-        for (int i = 0; i < Directories.Length; i++)
+        for (int i = 0; i < DirectoryCount; i++)
         {
-            var left = Directories[i];
-            var right = other.Directories[i];
+            var left = pages[0][i];
+            var right = other.pages[0][i];
             if (left.Count != right.Count
                 || !string.Equals(left.Path, right.Path, StringComparison.Ordinal)
                 || !string.Equals(left.Packed, right.Packed, StringComparison.Ordinal))
@@ -100,9 +100,29 @@ internal sealed class SftpCatalogSnapshot
 
     internal void SearchInto(string alias, PosixQuery query, SftpTopMatches top, bool showDotfiles, CancellationToken token)
     {
-        if (Count == 0 || Directories.Length == 0)
+        if (Count == 0 || DirectoryCount == 0) return;
+        int units = pages.Length == 1 ? DirectoryCount : pages.Length;
+        int workers = Math.Min(4, Environment.ProcessorCount);
+        if (Count < 250_000 || units < workers || workers == 1)
+        {
+            SearchRange(alias, query, top, showDotfiles, 0, units, token);
             return;
+        }
 
+        // The global top K is contained in the union of each partition's top K.
+        var partitions = new SftpTopMatches[workers];
+        Parallel.For(0, workers, new ParallelOptions { CancellationToken = token }, i =>
+        {
+            var local = partitions[i] = new SftpTopMatches(top.Limit);
+            SearchRange(alias, query, local, showDotfiles,
+                i * units / workers, (i + 1) * units / workers, token);
+        });
+        foreach (var partition in partitions) top.Merge(partition);
+    }
+
+    private void SearchRange(string alias, PosixQuery query, SftpTopMatches top, bool showDotfiles,
+        int startDir, int endDir, CancellationToken token)
+    {
         string? required = query.RequiredNameSubstring;
         var comparison = required is not null && required.All(IsUncased)
             ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
@@ -117,10 +137,11 @@ internal sealed class SftpCatalogSnapshot
         var buffer = ArrayPool<char>.Shared.Rent(512);
         try
         {
-            for (int d = 0; d < Directories.Length; d++)
+            bool flat = pages.Length == 1;
+            for (int pIndex = flat ? 0 : startDir; pIndex < (flat ? 1 : endDir); pIndex++)
+            foreach (var directory in flat ? pages[0].AsSpan(startDir, endDir - startDir) : pages[pIndex].AsSpan())
             {
                 token.ThrowIfCancellationRequested();
-                var directory = Directories[d];
                 if (directory.Count == 0 || (!showDotfiles && directory.Path.Contains("/.", StringComparison.Ordinal)))
                     continue;
                 if (required is not null && !directory.Packed.Contains(required, comparison))
@@ -420,6 +441,17 @@ internal sealed class SftpTopMatches
         else _heap.Enqueue(ranked, ranked);
     }
 
+    internal int Limit => _limit;
+
+    internal void Merge(SftpTopMatches other)
+    {
+        foreach (var (hit, _) in other._heap.UnorderedItems)
+        {
+            if (_heap.Count < _limit) _heap.Enqueue(hit, hit);
+            else _heap.EnqueueDequeue(hit, hit);
+        }
+    }
+
     internal IReadOnlyList<SearchHit> Results()
     {
         if (_heap.Count == 0)
@@ -468,9 +500,10 @@ internal sealed class SftpTopMatches
 internal static class SftpCatalogStore
 {
     private const int Magic = 0x53435146; // "FQCS"
-    private const int Version = 1;
+    private const int Version = 2;
     private const int DigestLength = 32;
-    private const long MaxFileBytes = 64L * 1024 * 1024;
+    // Metadata plus record framing and the endpoint identity.
+    private const long MaxFileBytes = SftpCatalogScan.MaxBytes + 16L * SftpCatalogScan.MaxDirectories + 1024 * 1024;
 
     internal static SftpCatalogSnapshot? Load(SftpCatalogIdentity identity, int maxDirectories, int maxEntries,
         CancellationToken token)
@@ -507,10 +540,10 @@ internal static class SftpCatalogStore
                 if (!string.Equals(ReadUtf8(reader, stream, payloadLength, ref utf8), expectedFields[i], StringComparison.Ordinal))
                     return null;
 
-            bool hasError = reader.ReadBoolean();
-            string? error = hasError ? ReadUtf8(reader, stream, payloadLength, ref utf8) : null;
-            if (hasError && string.IsNullOrEmpty(error))
-                return null;
+            int skipped = reader.ReadInt32();
+            bool limited = reader.ReadBoolean();
+            if (skipped < 0) return null;
+            var gaps = SftpCatalogGaps.Create(skipped, limited);
 
             int directoryCount = reader.ReadInt32();
             if (directoryCount < 0 || directoryCount > maxDirectories + 1 || directoryCount > payloadLength - stream.Position)
@@ -535,7 +568,7 @@ internal static class SftpCatalogStore
             }
 
             return stream.Position == payloadLength
-                ? new SftpCatalogSnapshot(directories, totalEntries, error, builtUtc)
+                ? new SftpCatalogSnapshot(directories, totalEntries, gaps, builtUtc)
                 : null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -566,11 +599,9 @@ internal static class SftpCatalogStore
                     writer.Write(fields.Length);
                     foreach (string field in fields)
                         writer.Write(field);
-                    bool hasError = !string.IsNullOrEmpty(snapshot.Error);
-                    writer.Write(hasError);
-                    if (hasError)
-                        writer.Write(snapshot.Error!);
-                    writer.Write(snapshot.Directories.Length);
+                    writer.Write(snapshot.Gaps?.Skipped ?? 0);
+                    writer.Write(snapshot.Gaps?.Limited ?? false);
+                    writer.Write(snapshot.DirectoryCount);
                     foreach (var dir in snapshot.Directories)
                     {
                         token.ThrowIfCancellationRequested();
@@ -630,8 +661,10 @@ internal static class SftpCatalogStore
     {
         try
         {
-            foreach (string file in Directory.EnumerateFiles(directory, aliasKey + "-*.v1.catalog"))
+            foreach (string file in Directory.EnumerateFiles(directory, aliasKey + "-*.catalog"))
             {
+                if (!file.EndsWith(".v1.catalog", StringComparison.OrdinalIgnoreCase) &&
+                    !file.EndsWith(".v2.catalog", StringComparison.OrdinalIgnoreCase)) continue;
                 if (keepPath is not null && file.Equals(keepPath, StringComparison.OrdinalIgnoreCase))
                     continue;
                 TryDeleteFile(file);
@@ -652,11 +685,11 @@ internal static class SftpCatalogStore
         catch (UnauthorizedAccessException) { }
     }
 
-    private static bool IsValidPacked(string packed, int expectedCount)
+    internal static bool IsValidPacked(string packed, int expectedCount)
     {
-        if (!IndexDirectory.IsWellFormed(packed, expectedCount))
-            return false;
         ReadOnlySpan<char> span = packed.AsSpan();
+        if (span.Contains('/') || span.IndexOfAnyInRange('\x01', '\x1f') >= 0 || span.IndexOfAnyInRange('\x7f', '\x9f') >= 0)
+            return false;
         int count = 0;
         for (int pos = 0; pos < span.Length;)
         {
@@ -665,7 +698,7 @@ internal static class SftpCatalogStore
                 return false;
             ReadOnlySpan<char> rest = span[(pos + 1)..];
             int end = rest.IndexOf(IndexDirectory.Separator);
-            if (end <= 0)
+            if (end <= 0 || rest[..end] is "." or ".." || mark == IndexDirectory.FolderMark && rest[..end] is SftpFileOps.TrashName)
                 return false;
             pos += end + 2;
             count++;
@@ -678,7 +711,7 @@ internal static class SftpCatalogStore
         int length = reader.Read7BitEncodedInt();
         if (length < 0 || length > payloadLength - stream.Position)
             throw new InvalidDataException("Invalid catalog string length.");
-        if (length > utf8.Length) utf8 = new byte[length];
+        if (length > utf8.Length) utf8 = new byte[Math.Max(utf8.Length * 2, length)];
         stream.ReadExactly(utf8.AsSpan(0, length));
         return Encoding.UTF8.GetString(utf8, 0, length);
     }

@@ -96,6 +96,8 @@ public sealed partial class ExplorerPane
             LayoutTabs();
             if (browser == ActiveRemote)
             {
+                if (browser.CanTransfer && browser.Connection is { } site)
+                    Servers?.Catalog.CheckFolder(site, browser.LocationPath.Path);
                 if (!address.Focused || address.Text == breadcrumbPath) address.Text = CurrentPath;
                 ShowBreadcrumb();
                 RefreshSource();
@@ -229,23 +231,33 @@ public sealed partial class ExplorerPane
         if (Servers?.Connected(alias) is not { } site) return text.T("Connect to {0} first.", alias);
         if (!site.Profile.IndexEnabled) return text.T("Enable file search for {0} in server settings.", alias);
         if (term.Length == 0) return text.T("Type a file or folder name after the colon.");
-        if (Servers.Catalog.Count(alias) > 0) return null;
-        return Servers.Catalog.IsBuilding(alias) ? text.T("Building search index...") : Servers.Catalog.Error(alias);
+        return Servers.Catalog.Count(alias) > 0 ? null : IndexNotice(alias);
+    }
+
+    private string? IndexNotice(string alias)
+    {
+        if (Servers == null) return null;
+        var status = Servers.Catalog.Status(alias);
+        if (status.Building)
+            return status.Scanned == 0 ? text.T("Building search index...") : text.T("Indexing · {0:N0} items", status.Scanned);
+        if (status.Failure != null) return text.T("Search failed: {0}", status.Failure);
+        if (status.Gaps is not { } gaps) return null;
+        string note = text.T("Partial index · {0:N0} items", status.Count);
+        if (gaps.Skipped != 0) note += " · " + text.T("{0:N0} unreadable", gaps.Skipped);
+        if (gaps.Limited) note += " · " + text.T("Limit reached. Narrow search folders (Ctrl+K).");
+        return note;
     }
 
     private string IndexStatus(SftpBrowser browser)
     {
         if (browser.Connection is not { Profile.IndexEnabled: true } site || Servers == null) return "";
         var alias = browser.LocationPath.Alias;
-        string root = site.Root;
-        if (root != "/" && browser.LocationPath.Path != root && !browser.LocationPath.Path.StartsWith(root + "/", StringComparison.Ordinal))
-            return "  |  " + text.T("Outside search scope: {0}", root);
-        var catalog = Servers.Catalog;
-        if (catalog.IsBuilding(alias)) return "  |  " + text.T("Building search index...");
-        int count = catalog.Count(alias);
-        string? error = catalog.Error(alias);
-        return "  |  " + (error == null ? text.T("Search: {0} · {1:N0} indexed", root, count) :
-            count > 0 ? text.T("Search: {0} · {1}", root, text.T("Partial index · {0:N0} items", count)) : error);
+        string scope = string.Join(", ", site.SearchRoots);
+        string? notice = IndexNotice(alias);
+        if (!site.Searches(browser.LocationPath.Path) || browser.InTrash)
+            return "  |  " + text.T("Outside search scope: {0}", scope) + (notice == null ? "" : " · " + notice);
+        return "  |  " + (notice != null ? notice + " · " + scope :
+            text.T("Search: {0} · {1:N0} indexed", scope, Servers.Catalog.Count(alias)));
     }
 
     internal void Travel(uint direction)
@@ -379,6 +391,7 @@ public sealed partial class ExplorerPane
         bool connected = ActiveRemote?.CanTransfer == true;
         tabMenu.Items.Add(text.T("Refresh    F5"), null, (_, _) => RefreshFolder()).Enabled = connected;
         tabMenu.Items.Add(text.T("Filter this folder"), null, (_, _) => FocusFolderFilter()).Enabled = connected;
+        if (connected) AddSearchFolderAction(tabMenu.Items, ActiveRemote!);
         if (ActiveRemote is { InTrash: false }) tabMenu.Items.Add(ServerDotfilesItem());
         tabMenu.Items.Add(text.T("Copy folder path"), null, (_, _) => CopyPath());
         tabMenu.Items.Add(text.T("Copy path    Ctrl+Shift+C"), null, (_, _) => CopySelectionPaths());

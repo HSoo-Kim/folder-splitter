@@ -8,7 +8,7 @@
 
 | 다운로드 | 지원 환경 | 실행 방법 |
 | --- | --- | --- |
-| **[Windows 0.10.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.0/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
+| **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) |
 
 <picture>
@@ -52,8 +52,8 @@ Windows x64 PC 한 대에서 파일과 폴더 2,418,216개를 대상으로 같�
 
 Folder Splitter는 앱 안에서 결과를 관련도순으로 정렬했습니다. Everything은 EFU 파일 목록을 검색했고, 이름순 결과를 외부 프로그램으로 전달하는 시간(IPC)도 포함했습니다. 색인 생성과 화면 표시 시간은 제외했습니다. [측정 방법과 추가 결과](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#performance)
 
-## Windows 0.10.0의 변경 사항
+## Windows 0.10.1의 변경 사항
 
-`Ctrl+K`로 SFTP 서버에 연결하세요. 로컬 폴더와 서버 폴더를 나란히 열고, 파일을 끌어다 놓거나 이름으로 검색할 수 있습니다. 문서나 코드를 두 번 클릭해 로컬 앱에서 열고 같은 파일에 저장하면 서버에도 반영됩니다. 서버 원본이 바뀌면 자동 저장을 멈추고 내 수정본을 보관합니다.
+SFTP 서버에서 시작 폴더를 바꾸지 않고 `/data` 등 여러 폴더를 함께 검색할 수 있습니다. 서버 폴더의 빈 곳을 우클릭하고 **현재 폴더를 검색에 추가**를 선택하세요. 다른 프로그램에서 파일을 만들거나 이름을 바꾸고, 옮기거나 삭제해도 검색 색인이 자동으로 갱신됩니다. 연결이 끊긴 동안의 변경은 다시 연결할 때 반영됩니다.
 
-[단축키](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#shortcuts) · [설정과 백업](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#settings) · [소스 빌드](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#build) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.0) · [MIT 라이선스](LICENSE)
+[단축키](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#shortcuts) · [설정과 백업](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#settings) · [소스 빌드](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ko.md#build) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1) · [MIT 라이선스](LICENSE)

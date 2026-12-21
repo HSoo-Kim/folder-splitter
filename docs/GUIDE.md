@@ -1,4 +1,4 @@
-# Folder Splitter 0.10.0 for Windows
+# Folder Splitter 0.10.1 for Windows
 
 [← Overview and downloads](../README.md) · **English** · [한국어](GUIDE.ko.md) · [日本語](GUIDE.ja.md) · [简体中文](GUIDE.zh-CN.md)
 
@@ -55,7 +55,9 @@ Right-click the server list or choose **…**. Use **Ctrl+Shift+N** for a new fo
 
 - Choose **Connect to server** in the sidebar or press `Ctrl+K`. Enter an alias and the actual host, or import a simple Host entry from an SSH config file. Verify the host key fingerprint with the server administrator before accepting it. Passwords and key passphrases are not saved. Restored tabs stay disconnected until you connect. If the host key changes, the connection is blocked. After confirming the change with your administrator, open **Edit server**, choose **Verify a new fingerprint from the administrator**, paste the fingerprint they provided, and click **Verify and save**. The old pin is retained until authentication succeeds.
 - Use `Ctrl+2` for side-by-side **Local** and **Server** panes. Server tabs show a server icon and alias. Drag files or folders between panes or press `Ctrl+Alt+C`. **Upload** copies to the server; **Download** copies to the PC. Choose another folder with the arrow beside Download. Check both locations before confirming. For a name conflict, keep both or skip the item. You can apply either choice to the remaining duplicate files. Confirm **Back up and replace** for each file you want to update. The previous version is kept beside it as `.bak`, `.bak.2` and so on. Updating a server file requires atomic replacement support.
-- Enable file-name search in the server settings to index names and paths under the start folder on this PC after connecting. With `Ctrl+L`, `train.py` searches local drives and connected, indexed servers. `121.5:train.py` searches only the server named `121.5`. `Ctrl+F` filters the current folder. To include changes made outside the app, choose **Servers → alias → Refresh search index**.
+- Enable file-name search in server settings. Enter one absolute path per line in **Search folders**, or leave it blank to search the start folder. The start folder still opens when you connect. You can also right-click empty space in a server folder and choose **Include current folder in search**. Use `/` for the entire readable server. The scan skips trash and virtual system folders and does not follow symbolic links.
+  Folder Splitter indexes names and paths, not contents, on this PC after connecting. The status bar shows progress and skipped items. With `Ctrl+L`, `train.py` searches local drives and connected, indexed servers. `121.5:train.py` searches only the server named `121.5`. `Ctrl+F` filters the current folder.
+  While connected, the index automatically picks up files created, renamed, moved or deleted outside the app. Folders without live notifications are checked in rotation, so changes may take longer to appear. Reconnecting catches up on offline changes. For a full rescan, choose **Servers → alias → Refresh search index**.
 
 ### If a file is missing from search
 
