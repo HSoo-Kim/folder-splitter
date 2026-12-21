@@ -39,7 +39,7 @@
 | 다운로드 | 지원 환경 | 실행 방법 |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
-| **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) |
+| **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) |
 
 ## Windows에서 시작하기
 

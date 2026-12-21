@@ -39,7 +39,7 @@
 | ダウンロード | 動作環境 | 起動方法 |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
-| **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 以降、Apple シリコンまたは Intel | 展開したアプリを「アプリケーション」に移動します。[Mac 版ガイド（英語）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
+| **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 以降、Apple シリコンまたは Intel | 展開したアプリを「アプリケーション」に移動します。[Mac 版ガイド（英語）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
 
 ## Windows で使ってみる
 

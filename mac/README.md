@@ -16,18 +16,20 @@ A native macOS (Swift + AppKit) version of [Folder Splitter](../README.md) built
 
 | Feature | What it does |
 |---|---|
-| **Four panes, independent tabs** | 1–4 panes (⌥⌘1–⌥⌘4, plus stacked and three-column layouts). Every pane has its own tabs and history. Drag a tab to another pane, or to a pane's edge to split it. Hidden panes keep their tabs when you switch to fewer panes. |
-| **The address bar is a search box** | Type part of a name (`report 2026`) or a path fragment (`15min_rain/rn_15m`) and matching files and folders appear as you type, ranked by nearness to what you have open. The app keeps its own file-name index (no file contents are read) and updates it with FSEvents. Korean names match regardless of how macOS stored them (NFC/NFD). |
-| **Finder-grade file list** | List view with expandable folders, icon view with thumbnails, per-folder view and sort memory, Quick Look (Space), inline rename, tags, Open With, Share, Services, drag and drop with Finder's copy/move rules, spring-loaded folders. |
+| **Four panes, tabs & groups** | 1–4 panes (⌥⌘1–⌥⌘4, plus stacked and three-column layouts). Every pane has its own tabs, pinned tabs, 9-color tab groups, Saved Groups, and history. Drag a tab to another pane, or to a pane's edge to split it. Hidden panes keep their tabs when you switch to fewer panes. |
+| **SFTP servers side by side** | Browse SFTP servers alongside local folders, transfer files across panes, edit remote files with `F4` or your local app using **Server Auto Save**, and run live remote search across your server folders. |
+| **The address bar is a search box** | Type part of a name (`report 2026`) or a path fragment (`15min_rain/rn_15m`) and matching local and connected server files appear as you type, ranked by nearness to what you have open. The app keeps its own file-name index (no file contents are read) and updates it with FSEvents. Korean names match regardless of how macOS stored them (NFC/NFD). |
+| **Finder-grade file list** | List view with expandable folders, icon view with thumbnails, per-folder view and sort memory, inline archive browsing with **Extract all**, browsable **Recent** items, Quick Look (Space), inline rename, tags, Open With, Share, Services, drag and drop with Finder's copy/move rules, spring-loaded folders. |
 | **Cloud sync status** | Like Finder, a status icon by each name: Dropbox items up to date, online-only (size shows —) or ignored, and iCloud Drive / cloud-storage items not downloaded, downloading, uploading or in conflict, with Download Now and Remove Download. Online-only Dropbox files open through Dropbox, which downloads them first. |
 | **File operations you can undo** | Copy/move with progress and name-conflict choices (Keep Both, Replace — the replaced item goes to the Trash, Skip, Stop, apply to all). ⌘Z undoes moves, copies, renames, new folders, duplicates and Move to Trash. Moves to another disk delete only what was completely copied. Dropbox online-only files are never copied, moved to another disk or out of Dropbox, duplicated or compressed (that would leave empty files); the app says why. Quitting during an operation asks first. |
 | **Between panes** | Copy or move the selection to the other pane (⌃⌥C / ⌃⌥X), open this folder in the other pane (⌃⌥O), compare the two folders and select what differs. |
-| **Preview and Get Info** | Inline Quick Look preview with details (dimensions, duration, pages), pin, detached preview windows, and a Get Info window with folder sizes, default app and flags. |
+| **Preview, Details & Get Info** | Inline Quick Look preview with PDF page controls, pin, detachable preview windows, a Details pane (dimensions, duration, pages), and a Get Info window with folder sizes, default app and flags. |
 | **Batch rename** | Find and replace (or regular expressions) with a running number `{n}` / `{n:3}` and a live preview; one undo reverts the batch. |
-| **Pick up where you left off** | Windows, panes, tabs, history and layout restore on launch. Save named workspaces. Closed tabs and panes reopen with ⇧⌘T. |
+| **Themes & appearance** | 15 built-in themes plus custom OKLCH color themes, alongside native Light and Dark appearance. |
+| **Pick up where you left off** | Windows, panes, tabs, groups, history and layout restore on launch. Save named workspaces and tab groups. Closed tabs and panes reopen with ⇧⌘T. |
 | **Replaces Finder where macOS allows** | Optional default file viewer: "Show in Finder" from other apps and opened folders go to Folder Splitter. Global shortcut ⌃⌥⌘F brings it to the front. Services ▸ "Open in Folder Splitter". |
 
-Light and dark appearance, Reduce Motion, Reduce Transparency and Increase Contrast are respected. Interface in English and Korean.
+Light and dark appearance, Reduce Motion, Reduce Transparency and Increase Contrast are respected. Interface in English, Korean, Simplified Chinese, and Japanese.
 
 ## Requirements
 
