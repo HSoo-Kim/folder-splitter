@@ -11,6 +11,7 @@ final class SessionCoordinator {
     let visits: FolderVisitLog
     let views: FolderViewMemoryStore
     let workspaces: WorkspaceStore
+    let savedGroups: SavedGroupStore
     let loadWarning: String?
     private(set) var restoredWindows: [WindowSnapshot]
     private var finderFavoritesImported: Bool
@@ -28,10 +29,11 @@ final class SessionCoordinator {
         loadWarning = result.warning
         restoredWindows = state.windows
         finderFavoritesImported = state.finderFavoritesImported
-        favorites = FavoritesStore(paths: state.favorites)
+        favorites = FavoritesStore(paths: state.favorites, deletedPaths: state.deletedFavorites)
         visits = FolderVisitLog(snapshot: state.folderVisits)
         views = FolderViewMemoryStore(entries: state.folderViews)
         workspaces = WorkspaceStore(workspaces: state.workspaces)
+        savedGroups = SavedGroupStore(groups: state.savedGroups)
         SettingsStore.shared.load(state.settings)
 
         if !finderFavoritesImported {
@@ -43,6 +45,7 @@ final class SessionCoordinator {
         visits.onChange = save
         views.onChange = save
         workspaces.onChange = save
+        savedGroups.onChange = save
         SettingsStore.shared.onChange = { [weak self] _ in self?.scheduleSave() }
     }
 
@@ -62,9 +65,10 @@ final class SessionCoordinator {
         var windows = windowsProvider?() ?? []
         if windows.isEmpty, let last = lastClosedWindow { windows = [last] }
         return SessionState(settings: SettingsStore.shared.settings, windows: windows,
-                            favorites: favorites.paths, finderFavoritesImported: finderFavoritesImported,
-                            workspaces: workspaces.workspaces, folderVisits: visits.snapshot,
-                            folderViews: views.entries)
+                            favorites: favorites.paths, deletedFavorites: favorites.deletedPaths,
+                            finderFavoritesImported: finderFavoritesImported,
+                            workspaces: workspaces.workspaces, savedGroups: savedGroups.groups,
+                            folderVisits: visits.snapshot, folderViews: views.entries)
     }
 
     func scheduleSave() {

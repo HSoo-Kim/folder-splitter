@@ -34,7 +34,7 @@ struct LaunchOptions {
             case "--index-store": options.indexStore = value().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             case "--no-index": options.indexDisabled = true
             case "--qa": options.qaOutput = value().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            case "--language": options.language = value().flatMap(AppLanguage.init(rawValue:))
+            case "--language": options.language = value().flatMap(AppLanguage.parse)
             case "--update-feed": options.updateFeed = value().flatMap { URL(string: $0) }
             case "--offscreen": options.offscreen = true
             case "--capture-dir": options.captureDirectory = value().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         self.search = search
         AppServices.shared = AppServices(search: search, fileOperations: FileOperationCenter(),
                                          favorites: session.favorites, history: session.visits,
-                                         viewMemory: session.views)
+                                         viewMemory: session.views, savedGroups: session.savedGroups)
         installHooks(search)
         NSApp.mainMenu = MainMenu.build()
         NSApp.servicesProvider = self
@@ -185,10 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
         if old.language != settings.language {
             // Same mechanism as System Settings ▸ Language ▸ Applications: system-provided
             // strings (kinds, folder names) follow it after the restart Settings offers.
-            switch settings.language {
-            case .system: UserDefaults.standard.removeObject(forKey: "AppleLanguages")
-            case .english: UserDefaults.standard.set(["en"], forKey: "AppleLanguages")
-            case .korean: UserDefaults.standard.set(["ko"], forKey: "AppleLanguages")
+            if let code = settings.language.appleLanguageCode {
+                UserDefaults.standard.set([code], forKey: "AppleLanguages")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "AppleLanguages")
             }
         }
         if old.globalHotKey != settings.globalHotKey {

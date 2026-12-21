@@ -8,6 +8,8 @@
 	<array>
 		<string>en</string>
 		<string>ko</string>
+		<string>zh-Hans</string>
+		<string>ja</string>
 	</array>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>

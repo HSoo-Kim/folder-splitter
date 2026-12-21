@@ -1,9 +1,5 @@
 import AppKit
 
-extension Notification.Name {
-    static let fileListItemsProduced = Notification.Name("FolderSplitter.fileListItemsProduced")
-}
-
 private enum FileListClipboard {
     static let cutType = NSPasteboard.PasteboardType.folderSplitterCut
 

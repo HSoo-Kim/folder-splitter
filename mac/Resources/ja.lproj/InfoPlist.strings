@@ -1,0 +1,9 @@
+"CFBundleDisplayName" = "Folder Splitter";
+"NSHumanReadableCopyright" = "© 2026 HSoo-Kim. MIT ライセンス。";
+"NSAppleEventsUsageDescription" = "「Finder で表示」を選択すると、Folder Splitter が Finder に選択項目の表示を要求します。";
+"NSDesktopFolderUsageDescription" = "デスクトップ上のファイルを一覧表示し、名前で検索します。";
+"NSDocumentsFolderUsageDescription" = "書類フォルダー内のファイルを一覧表示し、名前で検索します。";
+"NSDownloadsFolderUsageDescription" = "ダウンロードフォルダー内のファイルを一覧表示し、名前で検索します。";
+"NSRemovableVolumesUsageDescription" = "開いたリムーバブルディスク上のファイルを一覧表示します。";
+"NSNetworkVolumesUsageDescription" = "開いたネットワークボリューム上のファイルを一覧表示します。";
+"NSFileProviderDomainUsageDescription" = "開いたクラウドストレージフォルダー内のファイルを一覧表示します。";

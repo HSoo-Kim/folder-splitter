@@ -447,6 +447,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             let target = panes[paneID].flatMap { layout.panes.contains($0.id) ? $0 : nil } ?? activePane
             activatePane(target)
             target.addTab(folder: nil, at: index, history: tab)
+        case .tabsBatch(let paneID, let batch):
+            let target = panes[paneID].flatMap { layout.panes.contains($0.id) ? $0 : nil } ?? activePane
+            activatePane(target)
+            for entry in batch.sorted(by: { $0.index < $1.index }) {
+                target.addTab(folder: nil, at: entry.index, history: entry.tab)
+            }
+        case .group(let paneID, _, let tabs, let selectedMember):
+            let target = panes[paneID].flatMap { layout.panes.contains($0.id) ? $0 : nil } ?? activePane
+            activatePane(target)
+            for (offset, tab) in tabs.enumerated() {
+                target.addTab(folder: nil, activate: offset == selectedMember, history: tab)
+            }
         case .pane(let snapshot, let before, let after):
             guard visiblePaneCount < Self.maxPanes else { NSSound.beep(); break }
             let pane = PaneController(id: snapshot.id, snapshot: snapshot)
@@ -824,13 +836,15 @@ extension MainWindowController: NavigationHandling {
 extension PaneLayoutPreset {
     var title: String {
         switch self {
-        case .one: return tr("1 Pane", "영역 1개")
-        case .two: return tr("2 Panes Side by Side", "영역 2개 (좌우)")
-        case .twoStacked: return tr("2 Panes Stacked", "영역 2개 (위아래)")
-        case .threeSideBySide: return tr("3 Panes (Large Left)", "영역 3개 (왼쪽 크게)")
-        case .threeStacked: return tr("3 Panes (Large Top)", "영역 3개 (위쪽 크게)")
-        case .threeColumns: return tr("3 Columns", "영역 3개 (세로 3열)")
-        case .four: return tr("4 Panes", "영역 4개")
+        case .one: return tr("1 Pane", "영역 1개", "1 个窗格", "1 ペイン")
+        case .two: return tr("2 Panes Side by Side", "영역 2개 (좌우)", "2 个窗格（左右）", "2 ペイン（左右）")
+        case .twoStacked: return tr("2 Panes Stacked", "영역 2개 (위아래)", "2 个窗格（上下）", "2 ペイン（上下）")
+        case .threeSideBySide: return tr("One left, two right", "왼쪽 하나, 오른쪽 둘", "左侧一个，右侧两个", "左に 1 つ、右に 2 つ")
+        case .threeTwoLeft: return tr("Two left, one right", "왼쪽 둘, 오른쪽 하나", "左侧两个，右侧一个", "左に 2 つ、右に 1 つ")
+        case .threeStacked: return tr("One above, two below", "위쪽 하나, 아래쪽 둘", "上方一个，下方两个", "上に 1 つ、下に 2 つ")
+        case .threeTwoTop: return tr("Two above, one below", "위쪽 둘, 아래쪽 하나", "上方两个，下方一个", "上に 2 つ、下に 1 つ")
+        case .threeColumns: return tr("3 Columns", "영역 3개 (세로 3열)", "3 列", "3 列")
+        case .four: return tr("4 Panes", "영역 4개", "4 个窗格", "4 ペイン")
         }
     }
 }
@@ -858,7 +872,9 @@ enum LayoutGlyph {
             case .two: v(frame.midX)
             case .twoStacked: h(frame.midY)
             case .threeSideBySide: v(frame.midX); h(frame.midY, frame.midX)
+            case .threeTwoLeft: v(frame.midX); h(frame.midY, frame.minX, frame.midX)
             case .threeStacked: h(frame.midY); v(frame.midX, frame.midY)
+            case .threeTwoTop: h(frame.midY); v(frame.midX, frame.minY, frame.midY)
             case .threeColumns: v(frame.minX + frame.width / 3); v(frame.minX + frame.width * 2 / 3)
             case .four: v(frame.midX); h(frame.midY)
             }

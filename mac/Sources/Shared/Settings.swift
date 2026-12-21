@@ -7,8 +7,24 @@ enum TextSize: String, Codable, CaseIterable, Sendable { case small, medium, lar
 
 enum RowDensity: String, Codable, CaseIterable, Sendable { case compact, comfortable }
 
-/// Outline color of the active pane.
-enum PaneHighlight: String, Codable, CaseIterable, Sendable { case accent, blue, green, orange }
+/// Outline color of the active pane (matches Windows `ActivePaneColor`: default/blue/green/amber).
+enum PaneHighlight: String, Codable, CaseIterable, Sendable {
+    case accent, blue, green, amber
+
+    /// Compatibility alias for macOS v0.1.x callers that referenced `.orange`.
+    static let orange = PaneHighlight.amber
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let raw = (try? c.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "accent"
+        switch raw {
+        case "blue": self = .blue
+        case "green": self = .green
+        case "amber", "orange": self = .amber
+        default: self = .accent
+        }
+    }
+}
 
 enum GlobalHotKeyChoice: String, Codable, CaseIterable, Sendable {
     case off
@@ -17,26 +33,72 @@ enum GlobalHotKeyChoice: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .off: return tr("Off", "끔")
+        case .off: return tr("Off", "끔", "关闭", "オフ")
         case .controlOptionCommandF: return "⌃⌥⌘F"
         case .controlOptionCommandE: return "⌃⌥⌘E"
         }
     }
 }
 
-enum ViewMode: String, Codable, CaseIterable, Sendable { case list, icons }
+/// View modes combining existing macOS `.list`/`.icons` with Windows' full 8-mode palette.
+enum ViewMode: String, Codable, CaseIterable, Sendable {
+    case list
+    case icons
+    case extraLargeIcons
+    case largeIcons
+    case mediumIcons
+    case smallIcons
+    case compactList
+    case tiles
+
+    var isIconBased: Bool {
+        switch self {
+        case .icons, .extraLargeIcons, .largeIcons, .mediumIcons, .smallIcons, .tiles:
+            return true
+        case .list, .compactList:
+            return false
+        }
+    }
+
+    var isListBased: Bool { !isIconBased }
+
+    var defaultIconSize: Double {
+        switch self {
+        case .extraLargeIcons: return 128
+        case .largeIcons: return 96
+        case .mediumIcons, .icons: return 72
+        case .tiles: return 64
+        case .smallIcons: return 48
+        case .list, .compactList: return 72
+        }
+    }
+}
+
+enum GroupBy: String, Codable, CaseIterable, Sendable {
+    case none
+    case kind
+    case modified
+
+    var title: String {
+        switch self {
+        case .none: return tr("No grouping", "그룹화 안 함", "不分组", "グループ化しない")
+        case .kind: return tr("Group by: Type", "그룹 기준: 유형", "分组依据：类型", "グループ化: 種類")
+        case .modified: return tr("Group by: Date modified", "그룹 기준: 수정한 날짜", "分组依据：修改日期", "グループ化: 更新日時")
+        }
+    }
+}
 
 enum SortKey: String, Codable, CaseIterable, Sendable {
     case name, kind, modified, created, added, size
 
     var title: String {
         switch self {
-        case .name: return tr("Name", "이름")
-        case .kind: return tr("Kind", "종류")
-        case .modified: return tr("Date Modified", "수정일")
-        case .created: return tr("Date Created", "생성일")
-        case .added: return tr("Date Added", "추가일")
-        case .size: return tr("Size", "크기")
+        case .name: return tr("Name", "이름", "名称", "名前")
+        case .kind: return tr("Kind", "종류", "种类", "種類")
+        case .modified: return tr("Date Modified", "수정일", "修改日期", "変更日")
+        case .created: return tr("Date Created", "생성일", "创建日期", "作成日")
+        case .added: return tr("Date Added", "추가일", "添加日期", "追加日")
+        case .size: return tr("Size", "크기", "大小", "サイズ")
         }
     }
 }
@@ -48,14 +110,17 @@ struct FolderViewSettings: Codable, Hashable, Sendable {
     var ascending: Bool = true
     /// Icon view tile edge in points (48...256).
     var iconSize: Double = 72
+    var groupBy: GroupBy = .none
 
     static let `default` = FolderViewSettings()
 
-    init(viewMode: ViewMode = .list, sortKey: SortKey = .name, ascending: Bool = true, iconSize: Double = 72) {
+    init(viewMode: ViewMode = .list, sortKey: SortKey = .name, ascending: Bool = true,
+         iconSize: Double = 72, groupBy: GroupBy = .none) {
         self.viewMode = viewMode
         self.sortKey = sortKey
         self.ascending = ascending
         self.iconSize = iconSize
+        self.groupBy = groupBy
     }
 
     init(from decoder: Decoder) throws {
@@ -65,14 +130,22 @@ struct FolderViewSettings: Codable, Hashable, Sendable {
         ascending = (try? c.decode(Bool.self, forKey: .ascending)) ?? true
         let size = (try? c.decode(Double.self, forKey: .iconSize)) ?? 72
         iconSize = size.isFinite ? min(max(size, 48), 256) : 72
+        groupBy = (try? c.decode(GroupBy.self, forKey: .groupBy)) ?? .none
     }
 }
 
 /// App-wide preferences. Decoding tolerates missing or invalid keys so older and newer
-/// session files both load.
+/// session files both load seamlessly.
 struct AppSettings: Codable, Equatable, Sendable {
     var language: AppLanguage = .system
     var appearance: AppearanceMode = .system
+    /// Theme ID: `"system"`, one of the 15 Windows built-in theme IDs, or `"custom"`.
+    var themeID: String = ThemeCatalog.systemID
+    var customAccentHex: String? = nil
+    var customBackgroundHex: String? = nil
+    var recentCustomColors: [CustomColorPair] = []
+    var pickerColors: [String] = []
+    var fontFamily: String? = nil
     var textSize: TextSize = .medium
     var rowDensity: RowDensity = .comfortable
     var paneHighlight: PaneHighlight = .accent
@@ -81,9 +154,19 @@ struct AppSettings: Codable, Equatable, Sendable {
     var foldersFirst = true
     var showSidebar = true
     var showFolderTree = true
+    var favoritesExpanded = true
     var showPreview = false
     var showPreviewDetails = true
     var showStatusBar = true
+    var showCommandBar = true
+    var showVerticalSeparators = false
+    var highlightSortedColumn = false
+    var pinToolbar = true
+    var confirmCloseGroup = true
+    var keepRunningInMenuBar = false
+    var autoInstallUpdates = false
+    var showServerDotfiles = false
+    var deletedFavorites: [String] = []
     var sidebarWidth: Double = 220
     var previewWidth: Double = 320
     var defaultView = FolderViewSettings.default
@@ -106,6 +189,21 @@ struct AppSettings: Codable, Equatable, Sendable {
         }
         read(.language) { s.language = $0 }
         read(.appearance) { s.appearance = $0 }
+        read(.customAccentHex) { (v: String?) in s.customAccentHex = RGBColor.normalizeHex(v) }
+        read(.customBackgroundHex) { (v: String?) in s.customBackgroundHex = RGBColor.normalizeHex(v) }
+        read(.recentCustomColors) { (v: [CustomColorPair]) in s.recentCustomColors = CustomColorPair.normalize(v) }
+        if s.recentCustomColors.isEmpty, let bg = s.customBackgroundHex, let ac = s.customAccentHex {
+            s.recentCustomColors = [CustomColorPair(background: bg, accent: ac)]
+        }
+        read(.pickerColors) { (v: [String]) in
+            s.pickerColors = Array(v.compactMap(RGBColor.normalizeHex(_:)).prefix(16))
+        }
+        let hasCustom = s.customAccentHex != nil && s.customBackgroundHex != nil
+        read(.themeID) { (v: String) in s.themeID = ThemeCatalog.normalizeThemeID(v, hasCustomColors: hasCustom) }
+        read(.fontFamily) { (v: String?) in
+            let trimmed = v?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            s.fontFamily = trimmed.isEmpty || trimmed.count > 64 ? nil : trimmed
+        }
         read(.textSize) { s.textSize = $0 }
         read(.rowDensity) { s.rowDensity = $0 }
         read(.paneHighlight) { s.paneHighlight = $0 }
@@ -114,11 +212,21 @@ struct AppSettings: Codable, Equatable, Sendable {
         read(.foldersFirst) { s.foldersFirst = $0 }
         read(.showSidebar) { s.showSidebar = $0 }
         read(.showFolderTree) { s.showFolderTree = $0 }
+        read(.favoritesExpanded) { s.favoritesExpanded = $0 }
         read(.showPreview) { s.showPreview = $0 }
         read(.showPreviewDetails) { s.showPreviewDetails = $0 }
         read(.showStatusBar) { s.showStatusBar = $0 }
-        read(.sidebarWidth) { (v: Double) in if v.isFinite { s.sidebarWidth = min(max(v, 150), 480) } }
-        read(.previewWidth) { (v: Double) in if v.isFinite { s.previewWidth = min(max(v, 200), 900) } }
+        read(.showCommandBar) { s.showCommandBar = $0 }
+        read(.showVerticalSeparators) { s.showVerticalSeparators = $0 }
+        read(.highlightSortedColumn) { s.highlightSortedColumn = $0 }
+        read(.pinToolbar) { s.pinToolbar = $0 }
+        read(.confirmCloseGroup) { s.confirmCloseGroup = $0 }
+        read(.keepRunningInMenuBar) { s.keepRunningInMenuBar = $0 }
+        read(.autoInstallUpdates) { s.autoInstallUpdates = $0 }
+        read(.showServerDotfiles) { s.showServerDotfiles = $0 }
+        read(.deletedFavorites) { (v: [String]) in s.deletedFavorites = Array(v.prefix(100)) }
+        read(.sidebarWidth) { (v: Double) in if v.isFinite { s.sidebarWidth = min(max(v, 140), 480) } }
+        read(.previewWidth) { (v: Double) in if v.isFinite { s.previewWidth = min(max(v, 200), 1600) } }
         read(.defaultView) { s.defaultView = $0 }
         read(.globalHotKey) { s.globalHotKey = $0 }
         read(.restoreSessionOnLaunch) { s.restoreSessionOnLaunch = $0 }

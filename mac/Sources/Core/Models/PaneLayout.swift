@@ -1,18 +1,29 @@
 import Foundation
 
-enum LayoutShape: Int, CaseIterable, Codable {
-    case one = 1, two = 2, threeSideBySide = 3, four = 4, threeColumns = 31, threeStacked = 32, twoStacked = 21
+/// Layout presets matching Windows Folder Splitter (1, 2, all four 3-pane 2:1 layouts, 3 columns,
+/// 2 stacked, and 4-pane 2x2 grid). Raw values double as menu item tags.
+enum LayoutShape: Int, CaseIterable, Codable, Sendable {
+    case one = 1
+    case two = 2
+    case threeSideBySide = 3      // One left, two right (1L / 2R)
+    case four = 4
+    case twoStacked = 21          // Top and bottom
+    case threeColumns = 31        // Three equal columns
+    case threeStacked = 32        // One above, two below (1T / 2B)
+    case threeTwoLeft = 33        // Two left, one right (2L / 1R — Windows default 3-pane)
+    case threeTwoTop = 34         // Two above, one below (2T / 1B)
+
     var paneCount: Int {
         switch self {
         case .one: return 1
         case .two, .twoStacked: return 2
-        case .threeSideBySide, .threeColumns, .threeStacked: return 3
+        case .threeSideBySide, .threeTwoLeft, .threeColumns, .threeStacked, .threeTwoTop: return 3
         case .four: return 4
         }
     }
 }
 
-indirect enum PaneLayoutTree: Codable, Equatable {
+indirect enum PaneLayoutTree: Codable, Equatable, Sendable {
     case pane(UUID)
     case split(vertical: Bool, ratio: Double, first: PaneLayoutTree, second: PaneLayoutTree)
 
@@ -63,7 +74,9 @@ indirect enum PaneLayoutTree: Codable, Equatable {
         case .two: return split(true, leaf(0), leaf(1))
         case .twoStacked: return split(false, leaf(0), leaf(1))
         case .threeSideBySide: return split(true, leaf(0), split(false, leaf(1), leaf(2)))
+        case .threeTwoLeft: return split(true, split(false, leaf(0), leaf(1)), leaf(2))
         case .threeStacked: return split(false, leaf(0), split(true, leaf(1), leaf(2)))
+        case .threeTwoTop: return split(false, split(true, leaf(0), leaf(1)), leaf(2))
         case .threeColumns: return split(true, leaf(0), split(true, leaf(1), leaf(2)), 1.0 / 3)
         case .four: return split(true, split(false, leaf(0), leaf(1)), split(false, leaf(2), leaf(3)))
         }

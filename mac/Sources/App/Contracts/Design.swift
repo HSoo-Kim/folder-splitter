@@ -5,6 +5,29 @@ import SwiftUI
 // Design system shared by every view. Values are deliberate; reuse them instead of inventing
 // new ones so spacing, timing and type stay consistent across slices.
 
+extension NSColor {
+    convenience init(rgb: RGBColor, alpha: CGFloat = 1.0) {
+        self.init(srgbRed: CGFloat(rgb.r) / 255.0,
+                  green: CGFloat(rgb.g) / 255.0,
+                  blue: CGFloat(rgb.b) / 255.0,
+                  alpha: alpha)
+    }
+
+    var rgbColor: RGBColor? {
+        guard let converted = usingColorSpace(.sRGB) else { return nil }
+        let r = Int((min(max(converted.redComponent, 0), 1) * 255.0).rounded(.toNearestOrEven))
+        let g = Int((min(max(converted.greenComponent, 0), 1) * 255.0).rounded(.toNearestOrEven))
+        let b = Int((min(max(converted.blueComponent, 0), 1) * 255.0).rounded(.toNearestOrEven))
+        return RGBColor(r, g, b)
+    }
+}
+
+extension Color {
+    init(rgb: RGBColor) {
+        self.init(.sRGB, red: Double(rgb.r) / 255.0, green: Double(rgb.g) / 255.0, blue: Double(rgb.b) / 255.0)
+    }
+}
+
 enum Metrics {
     // 4-point grid.
     static let xs: CGFloat = 4
@@ -14,14 +37,18 @@ enum Metrics {
     static let xl: CGFloat = 24
 
     static let smallRadius: CGFloat = 5     // chips, tab close buttons, row highlights
-    static let mediumRadius: CGFloat = 8    // tabs, text fields, popovers' inner content
+    static let mediumRadius: CGFloat = 8    // tabs, text fields, popovers' inner content, pane cards
     static let largeRadius: CGFloat = 12    // overlays, sheets' cards, drop zones
 
     static let tabBarHeight: CGFloat = 32
     static let tabHeight: CGFloat = 26
     static let tabMinWidth: CGFloat = 64
-    static let tabMaxWidth: CGFloat = 220
+    static let tabMaxWidth: CGFloat = 240
+    static let tabSingleMaxWidth: CGFloat = 320
+    static let pinnedTabMinWidth: CGFloat = 54
+    static let pinnedTabMaxWidth: CGFloat = 180
     static let addressBarHeight: CGFloat = 28
+    static let commandBarHeight: CGFloat = 30
     static let statusBarHeight: CGFloat = 22
     static let activePaneOutline: CGFloat = 2
     static let paneGap: CGFloat = 1          // split view divider thickness
@@ -47,20 +74,40 @@ enum Metrics {
     }
 }
 
+@MainActor
 enum Typography {
-    /// File list text. System font; it carries Apple's optical sizes and tracking tables.
-    static func list(_ size: TextSize) -> NSFont {
+    private static func pointSize(for size: TextSize) -> CGFloat {
         switch size {
-        case .small: return .systemFont(ofSize: 12)
-        case .medium: return .systemFont(ofSize: 13)
-        case .large: return .systemFont(ofSize: 15)
+        case .small: return 12
+        case .medium: return 13
+        case .large: return 15
         }
+    }
+
+    /// File list text. Honors `AppSettings.fontFamily` when configured; otherwise system font.
+    static func list(_ size: TextSize) -> NSFont {
+        let pt = pointSize(for: size)
+        if let family = SettingsStore.shared.settings.fontFamily,
+           let custom = NSFont(name: family, size: pt) {
+            return custom
+        }
+        return .systemFont(ofSize: pt)
     }
 
     /// Secondary columns (date, size, kind) use tabular figures so digits line up.
     static func listSecondary(_ size: TextSize) -> NSFont {
-        let font = list(size)
-        return NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+        let pt = pointSize(for: size)
+        if let family = SettingsStore.shared.settings.fontFamily,
+           let custom = NSFont(name: family, size: pt) {
+            let descriptor = custom.fontDescriptor.addingAttributes([
+                .featureSettings: [[
+                    NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                    NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector
+                ]]
+            ])
+            return NSFont(descriptor: descriptor, size: pt) ?? custom
+        }
+        return NSFont.monospacedDigitSystemFont(ofSize: pt, weight: .regular)
     }
 
     static let tabTitle = NSFont.systemFont(ofSize: 12, weight: .regular)
@@ -73,22 +120,90 @@ enum Typography {
     static let titleKern: CGFloat = -0.2
 }
 
+struct TabGroupColors {
+    let fill: NSColor
+    let text: NSColor
+    let pill: NSColor
+    let hover: NSColor
+    let pressed: NSColor
+    let border: NSColor
+
+    init(_ swatch: TabGroupSwatch) {
+        fill = NSColor(rgb: swatch.fill)
+        text = NSColor(rgb: swatch.text)
+        pill = NSColor(rgb: swatch.pill)
+        hover = NSColor(rgb: swatch.hover)
+        pressed = NSColor(rgb: swatch.pressed)
+        border = NSColor(rgb: swatch.border)
+    }
+}
+
 @MainActor
 enum Palette {
-    static func paneHighlight(_ choice: PaneHighlight) -> NSColor {
-        switch choice {
-        case .accent: return .controlAccentColor
-        case .blue: return .systemBlue
-        case .green: return .systemGreen
-        case .orange: return .systemOrange
+    /// Active resolved `ThemePalette` (exact Windows built-in or OKLCH custom palette).
+    static var current: ThemePalette {
+        let settings = SettingsStore.shared.settings
+        let isSystemDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let effectiveDark: Bool
+        switch settings.appearance {
+        case .dark: effectiveDark = true
+        case .light: effectiveDark = false
+        case .system: effectiveDark = isSystemDark
         }
+        return ThemeCatalog.palette(
+            for: settings.themeID,
+            customAccentHex: settings.customAccentHex,
+            customBackgroundHex: settings.customBackgroundHex,
+            systemIsDark: effectiveDark
+        )
     }
 
-    /// Fill behind a drop target or a pressed control. Semantic so it adapts to light/dark.
-    static var dropHighlight: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.18) }
-    static var dropOutline: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.85) }
+    static var isCustomOrBuiltInThemeActive: Bool {
+        SettingsStore.shared.settings.themeID != ThemeCatalog.systemID
+    }
+
+    static var canvas: NSColor { NSColor(rgb: current.canvas) }
+    static var surface: NSColor { NSColor(rgb: current.surface) }
+    static var border: NSColor { NSColor(rgb: current.border) }
+    static var text: NSColor { NSColor(rgb: current.text) }
+    static var muted: NSColor { NSColor(rgb: current.muted) }
+    static var accent: NSColor { NSColor(rgb: current.accent) }
+    static var selected: NSColor { NSColor(rgb: current.selected) }
+    static var errorText: NSColor { NSColor(rgb: current.errorText) }
+    static var hover: NSColor { NSColor(rgb: current.hover) }
+    static var pressed: NSColor { NSColor(rgb: current.pressed) }
+    static var sidebar: NSColor { NSColor(rgb: current.sidebar) }
+    static var listBackground: NSColor { NSColor(rgb: current.listBackground) }
+    static var sortColumn: NSColor { NSColor(rgb: current.sortColumn) }
+    static var isDark: Bool { current.isDark }
+
+    static func paneHighlight(_ choice: PaneHighlight) -> NSColor {
+        if !isCustomOrBuiltInThemeActive && choice == .accent {
+            return .controlAccentColor
+        }
+        return NSColor(rgb: ActiveBorderPalette.color(for: choice, in: current))
+    }
+
+    static func tabGroupColors(_ color: TabGroupColor) -> TabGroupColors {
+        TabGroupColors(TabGroupPalette.swatch(for: color, in: current))
+    }
+
+    static func serverBadgeColor(for alias: String) -> NSColor {
+        NSColor(rgb: ServerBadgePalette.color(for: alias))
+    }
+
+    /// Fill behind a drop target or a pressed control. Semantic so it adapts to light/dark/theme.
+    static var dropHighlight: NSColor {
+        (isCustomOrBuiltInThemeActive ? accent : NSColor.controlAccentColor).withAlphaComponent(0.18)
+    }
+    static var dropOutline: NSColor {
+        (isCustomOrBuiltInThemeActive ? accent : NSColor.controlAccentColor).withAlphaComponent(0.85)
+    }
     /// Thin separator; heavier when the user asked for more contrast.
-    static var separator: NSColor { Motion.increaseContrast ? .labelColor.withAlphaComponent(0.6) : .separatorColor }
+    static var separator: NSColor {
+        if Motion.increaseContrast { return (isCustomOrBuiltInThemeActive ? text : .labelColor).withAlphaComponent(0.6) }
+        return isCustomOrBuiltInThemeActive ? border : .separatorColor
+    }
 }
 
 /// Motion follows Apple's fluid-interface guidance: critically damped springs by default,

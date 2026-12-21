@@ -41,13 +41,19 @@ final class AppServices {
     let favorites: FavoritesProviding
     let history: FolderHistoryProviding
     let viewMemory: FolderViewMemory
+    let savedGroups: (any SavedGroupsProviding)?
+    let sftp: (any SftpWorkspaceProviding)?
 
     init(search: PathSearching, fileOperations: FileOperating, favorites: FavoritesProviding,
-         history: FolderHistoryProviding, viewMemory: FolderViewMemory) {
+         history: FolderHistoryProviding, viewMemory: FolderViewMemory,
+         savedGroups: (any SavedGroupsProviding)? = nil,
+         sftp: (any SftpWorkspaceProviding)? = nil) {
         self.search = search
         self.fileOperations = fileOperations
         self.favorites = favorites
         self.history = history
         self.viewMemory = viewMemory
+        self.savedGroups = savedGroups
+        self.sftp = sftp
     }
 }

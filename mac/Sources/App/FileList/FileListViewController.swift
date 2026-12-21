@@ -28,7 +28,7 @@ final class FileListViewController: NSViewController {
     private(set) var ubiquitousDownloads: [URL: Bool] = [:]
     var selectedItems: [FileItem] { selectedURLs.compactMap { nodes[$0]?.item } }
     var allDisplayedItems: [FileItem] { isIconView ? roots.map(\.item) : (0..<outline.numberOfRows).compactMap { (outline.item(atRow: $0) as? FileNode)?.item } }
-    var isIconView: Bool { viewSettings.viewMode == .icons }
+    var isIconView: Bool { viewSettings.viewMode.isIconBased }
     let outline = FileOutlineView()
     let collection = FileCollectionView()
     let scroll = NSScrollView()

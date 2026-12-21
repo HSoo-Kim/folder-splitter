@@ -25,13 +25,15 @@ final class TabState {
 
     init(snapshot: TabSnapshot) {
         id = snapshot.id
-        folder = snapshot.path.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        back = snapshot.back.suffix(Self.historyLimit).map { URL(fileURLWithPath: $0, isDirectory: true) }
-        forward = snapshot.forward.suffix(Self.historyLimit).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        folder = snapshot.path.flatMap { LocationURL.parse($0, isDirectory: true) }
+        back = snapshot.back.suffix(Self.historyLimit).compactMap { LocationURL.parse($0, isDirectory: true) }
+        forward = snapshot.forward.suffix(Self.historyLimit).compactMap { LocationURL.parse($0, isDirectory: true) }
     }
 
     var snapshot: TabSnapshot {
-        TabSnapshot(id: id, path: folder?.path, back: back.map(\.path), forward: forward.map(\.path))
+        TabSnapshot(id: id, path: folder.map(LocationURL.serialize(_:)),
+                    back: back.map(LocationURL.serialize(_:)),
+                    forward: forward.map(LocationURL.serialize(_:)))
     }
 
     var isBlank: Bool { folder == nil }
@@ -46,7 +48,7 @@ final class TabState {
 
     /// Moves to `url`, recording the current folder in the back history.
     func navigate(to url: URL) {
-        let target = url.standardizedFileURL
+        let target = LocationURL.normalize(url)
         guard target != folder else { return }
         if let folder {
             back.append(folder)
@@ -86,6 +88,7 @@ final class TabState {
     /// Finder's display name: localized for standard folders, volume name for "/".
     /// Touches the disk — call it off the main thread for anything that may be a network volume.
     nonisolated static func displayName(of url: URL) -> String {
+        if LocationURL.isSFTP(url) { return LocationURL.displayName(of: url) }
         let name = FileManager.default.displayName(atPath: url.path)
         return name.isEmpty ? url.lastPathComponent : PathText.nfc(name)
     }
@@ -93,6 +96,7 @@ final class TabState {
     /// A name that needs no disk access: localized titles for the standard folders, the file
     /// name otherwise. Used on the main thread for menus and until `displayName` is resolved.
     static func quickName(of url: URL) -> String {
+        if LocationURL.isSFTP(url) { return LocationURL.displayName(of: url) }
         let path = url.standardizedFileURL.path
         if let place = StandardFolder.allCases.first(where: { $0.url?.standardizedFileURL.path == path }) { return place.title }
         if path == "/" { return "Macintosh HD" }

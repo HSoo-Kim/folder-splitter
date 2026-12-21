@@ -1,6 +1,12 @@
 import Foundation
 
-/// Parsing and display of paths typed or pasted by the user.
+/// Translates HFS+/APFS on-disk `:` to user-facing `/` and back (Finder convention).
+enum FileName {
+    static func display(_ name: String) -> String { name.replacingOccurrences(of: ":", with: "/") }
+    static func disk(_ name: String) -> String { name.replacingOccurrences(of: "/", with: ":") }
+}
+
+/// Parsing and display of paths typed or pasted by the user (local paths and `sftp://` locations).
 enum PathText {
     static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
 
@@ -9,20 +15,33 @@ enum PathText {
     static func nfc(_ text: String) -> String { text.precomposedStringWithCanonicalMapping }
 
     /// True when the text is meant as a location rather than a name search:
-    /// "/…", "~", "~/…", "file://…", or a quoted variant of those.
+    /// `/…`, `~`, `~/…`, `file://…`, `sftp://…`, or a quoted variant of those.
     static func looksLikePath(_ text: String) -> Bool {
         let value = unquoted(text)
-        return value.hasPrefix("/") || value == "~" || value.hasPrefix("~/") || value.hasPrefix("file://")
+        return value.hasPrefix("/") || value == "~" || value.hasPrefix("~/")
+            || value.hasPrefix("file://") || SftpPath.hasScheme(value)
     }
 
-    /// Resolves typed or pasted text to a file URL. Accepts surrounding quotes, `file://` URLs,
-    /// `~`, shell-escaped spaces (`My\ Folder`) and paths relative to `base`.
+    /// Resolves typed or pasted text to a local or SFTP `URL`. Accepts surrounding quotes,
+    /// `sftp://Alias/path`, `file://` URLs, `~`, shell-escaped spaces (`My\ Folder`) and
+    /// paths relative to `base` (including POSIX paths relative to an `sftp://` base!).
     /// Returns nil for empty text. Does not check existence.
     static func resolve(_ text: String, relativeTo base: URL? = nil) -> URL? {
         var value = unquoted(text)
         guard !value.isEmpty else { return nil }
+        if SftpPath.hasScheme(value) {
+            return SftpPath.parse(value).flatMap(LocationURL.sftpURL(_:))
+        }
         if value.hasPrefix("file://"), let url = URL(string: value), url.isFileURL {
             return url.standardizedFileURL
+        }
+        // When navigating inside an SFTP folder, `/abs` or `sub/dir` resolves on that server.
+        if let base, let remoteBase = LocationURL.sftpPath(from: base) {
+            if value.hasPrefix("/") {
+                return LocationURL.sftpURL(alias: remoteBase.alias, posixPath: value)
+            }
+            let joined = remoteBase.path == "/" ? "/\(value)" : "\(remoteBase.path)/\(value)"
+            return LocationURL.sftpURL(alias: remoteBase.alias, posixPath: joined)
         }
         if value.contains("\\") {
             var unescaped = ""
@@ -41,8 +60,10 @@ enum PathText {
         return base.appendingPathComponent(value).standardizedFileURL
     }
 
-    /// "~/Documents/Report" for paths inside the home folder, the full path otherwise.
+    /// `~/Documents/Report` for paths inside the home folder, `sftp://Alias/path` for SFTP,
+    /// or the full local path otherwise.
     static func abbreviated(_ url: URL) -> String {
+        if let remote = LocationURL.sftpPath(from: url) { return remote.description }
         let path = url.standardizedFileURL.path
         let homePath = home.path
         if path == homePath { return "~" }
@@ -52,6 +73,9 @@ enum PathText {
 
     /// Is `url` equal to or inside `folder`?
     static func isWithin(_ url: URL, _ folder: URL) -> Bool {
+        if LocationURL.isSFTP(url) || LocationURL.isSFTP(folder) {
+            return LocationURL.isWithin(url, folder)
+        }
         let path = url.standardizedFileURL.path
         let root = folder.standardizedFileURL.path
         return path == root || root == "/" || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
@@ -68,16 +92,21 @@ enum PathText {
     }
 }
 
-/// Number and date formatting that follows the app language.
+/// Number and date formatting that follows the app language (EN, KO, ZH-CN, JA).
 enum Format {
-    /// Finder-style file size in the app language: "3.1 MB", "22 bytes", "Zero bytes" /
-    /// "3.1MB", "22바이트", "0바이트". Decimal units like Finder. ByteCountFormatter can't be
-    /// used: it always follows the system locale.
+    /// Finder-style decimal file size in the active app language.
+    /// ByteCountFormatter always follows the system locale, so we format explicitly.
     static func bytes(_ count: Int64) -> String {
-        let korean = Loc.isKorean
+        let lang = Loc.resolvedLanguage
         if count < 1000 {
-            if korean { return "\(max(count, 0))바이트" }
-            return count <= 0 ? "Zero bytes" : count == 1 ? "1 byte" : "\(count) bytes"
+            let n = max(count, 0)
+            switch lang {
+            case .korean: return "\(n)바이트"
+            case .chineseSimplified: return "\(n) 字节"
+            case .japanese: return "\(n) バイト"
+            case .english, .system:
+                return n <= 0 ? "Zero bytes" : n == 1 ? "1 byte" : "\(n) bytes"
+            }
         }
         let units = ["KB", "MB", "GB", "TB", "PB"]
         var value = Double(count) / 1000
@@ -92,17 +121,23 @@ enum Format {
             while number.hasSuffix("0") { number.removeLast() }
             if number.hasSuffix(".") { number.removeLast() }
         }
-        return korean ? number + units[unit] : number + " " + units[unit]
+        return lang == .korean ? number + units[unit] : number + " " + units[unit]
     }
 
-    /// "Today at 14:05" / "오늘 오후 2:05", "Yesterday at …", otherwise a medium date and time.
+    /// Relative date + time formatted in the active app language.
     static func date(_ date: Date) -> String {
-        (Loc.isKorean ? koreanDate : englishDate).string(from: date)
+        switch Loc.resolvedLanguage {
+        case .korean: return koreanDate.string(from: date)
+        case .chineseSimplified: return chineseDate.string(from: date)
+        case .japanese: return japaneseDate.string(from: date)
+        case .english, .system: return englishDate.string(from: date)
+        }
     }
 
-    // Date formatters are expensive to create and thread-safe to use; the list formats every row.
     private static let koreanDate = makeDateFormatter("ko_KR")
     private static let englishDate = makeDateFormatter("en_US")
+    private static let chineseDate = makeDateFormatter("zh_CN")
+    private static let japaneseDate = makeDateFormatter("ja_JP")
     private static func makeDateFormatter(_ locale: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: locale)
@@ -112,9 +147,14 @@ enum Format {
         return formatter
     }
 
-    /// "1 item" / "12 items" / "항목 12개".
+    /// "1 item" / "12 items" / "항목 12개" / "12 个项目" / "12 項目".
     static func items(_ count: Int) -> String {
-        if Loc.isKorean { return "항목 \(count.formatted())개" }
-        return count == 1 ? "1 item" : "\(count.formatted()) items"
+        switch Loc.resolvedLanguage {
+        case .korean: return "항목 \(count.formatted())개"
+        case .chineseSimplified: return "\(count.formatted()) 个项目"
+        case .japanese: return "\(count.formatted()) 項目"
+        case .english, .system:
+            return count == 1 ? "1 item" : "\(count.formatted()) items"
+        }
     }
 }

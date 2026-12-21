@@ -39,8 +39,10 @@ struct SettingsView: View {
             Section {
                 Picker(tr("Language", "언어"), selection: model.binding(\.language)) {
                     Text(tr("System", "시스템 설정 사용")).tag(AppLanguage.system)
-                    Text(tr("English", "English")).tag(AppLanguage.english)
-                    Text(tr("한국어", "한국어")).tag(AppLanguage.korean)
+                    Text("English").tag(AppLanguage.english)
+                    Text("한국어").tag(AppLanguage.korean)
+                    Text("简体中文").tag(AppLanguage.chineseSimplified)
+                    Text("日本語").tag(AppLanguage.japanese)
                 }
                 if model.settings.language != model.initialLanguage {
                     HStack {
@@ -277,10 +279,10 @@ extension AppearanceMode {
 private extension PaneHighlight {
     var title: String {
         switch self {
-        case .accent: return tr("Accent", "강조 색상")
-        case .blue: return tr("Blue", "파란색")
-        case .green: return tr("Green", "초록색")
-        case .orange: return tr("Orange", "주황색")
+        case .accent: return tr("Theme default", "테마 기본 색상", "主题默认颜色", "テーマの既定色")
+        case .blue: return tr("Blue", "파란색", "蓝色", "青")
+        case .green: return tr("Green", "초록색", "绿色", "緑")
+        case .amber: return tr("Amber", "황갈색", "琥珀色", "アンバー")
         }
     }
 }

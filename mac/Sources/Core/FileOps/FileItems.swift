@@ -1,11 +1,6 @@
 import Foundation
 import Darwin
 
-enum FileName {
-    static func display(_ name: String) -> String { name.replacingOccurrences(of: ":", with: "/") }
-    static func disk(_ name: String) -> String { name.replacingOccurrences(of: "/", with: ":") }
-}
-
 enum OnlineOnlyItems {
     static func isStub(_ url: URL) -> Bool {
         url.path.withCString { path in

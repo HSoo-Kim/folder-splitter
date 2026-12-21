@@ -1,0 +1,9 @@
+"CFBundleDisplayName" = "Folder Splitter";
+"NSHumanReadableCopyright" = "© 2026 HSoo-Kim. MIT 许可证。";
+"NSAppleEventsUsageDescription" = "当您选择“在访达中显示”时，Folder Splitter 会请求访达显示所选项目。";
+"NSDesktopFolderUsageDescription" = "Folder Splitter 会列出并按名称搜索桌面上的文件。";
+"NSDocumentsFolderUsageDescription" = "Folder Splitter 会列出并按名称搜索文稿文件夹中的文件。";
+"NSDownloadsFolderUsageDescription" = "Folder Splitter 会列出并按名称搜索下载文件夹中的文件。";
+"NSRemovableVolumesUsageDescription" = "Folder Splitter 会列出您打开的可移动磁盘上的文件。";
+"NSNetworkVolumesUsageDescription" = "Folder Splitter 会列出您打开的网络宗卷上的文件。";
+"NSFileProviderDomainUsageDescription" = "Folder Splitter 会列出您打开的云存储文件夹中的文件。";
