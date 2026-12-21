@@ -2,10 +2,10 @@
   <a href="#download">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-dark.webp">
-      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-light.webp" alt="Folder Splitter — 내 PC와 서버를 한 창에. 최대 4분할 화면과 Windows용 SFTP 서버 연결 기능">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ko-light.webp" alt="Folder Splitter — 내 PC와 서버를 한 창에. Windows와 macOS를 위한 최대 4분할 화면과 SFTP 서버 연결 기능">
     </picture>
   </a>
-  <p><strong>Windows에서는 내 PC와 SFTP 서버 폴더를 나란히 열 수 있습니다.</strong><br>두 폴더 사이에서 파일을 주고받고, 서버 파일을 검색해 PC에서 편집하세요.<br>Folder Splitter는 Windows와 macOS용 오픈 소스 파일 관리자입니다.</p>
+  <p><strong>Windows와 macOS에서 로컬 폴더와 SFTP 서버 폴더를 나란히 열 수 있습니다.</strong><br>두 폴더 사이에서 파일을 주고받고, 서버 파일을 검색해 바로 편집하세요.<br>Folder Splitter는 최대 네 개의 폴더를 한 창에 여는 오픈 소스 파일 관리자입니다.</p>
   <p>
     <a href="#download"><strong>다운로드</strong></a> ·
     <a href="#sftp"><strong>서버 연결</strong></a> ·
@@ -16,6 +16,7 @@
   </p>
   <p>
     <a href="https://github.com/HSoo-Kim/folder-splitter/releases/latest"><img alt="최신 Windows 버전" src="https://img.shields.io/github/v/release/HSoo-Kim/folder-splitter?style=flat-square&amp;logo=github&amp;color=0969da"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0"><img alt="최신 macOS 버전" src="https://img.shields.io/badge/macOS-v0.2.0-0969da?style=flat-square&amp;logo=apple"></a>
     <a href="https://github.com/HSoo-Kim/folder-splitter/releases"><img alt="누적 다운로드" src="https://img.shields.io/github/downloads/HSoo-Kim/folder-splitter/total?style=flat-square&amp;color=07837e"></a>
     <a href="https://github.com/HSoo-Kim/folder-splitter/stargazers"><img alt="GitHub 스타" src="https://img.shields.io/github/stars/HSoo-Kim/folder-splitter?style=flat-square&amp;color=b8790c"></a>
     <a href="LICENSE"><img alt="MIT 라이선스" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
@@ -24,13 +25,15 @@
 
 ## 주요 기능
 
-- **[서버 파일 관리](#sftp) (Windows)** — 서버에서도 `F2`로 이름을 바꾸고 `Ctrl+Shift+N`으로 폴더를 만드세요. `Ctrl+Shift+.`으로 숨김 파일도 볼 수 있습니다.
-- **폴더 나란히 열기** — 폴더를 최대 네 개까지 열고 구분선을 끌어 크기를 조절하세요. 한 영역만 보도록 바꿔도 다른 영역의 탭은 그대로 남습니다.
-- **작업 구성 저장** — 프로젝트마다 자주 쓰는 폴더와 탭을 저장해 두고 한 번에 다시 여세요.
+- **[서버 파일 관리](#sftp)** — 서버에서도 `F2`로 이름을 바꾸고 `Ctrl+Shift+N` / `⇧⌘N`으로 폴더를 만드세요. `Ctrl+Shift+.` / `⌃⇧.`으로 서버 숨김 파일도 볼 수 있습니다.
+- **폴더 나란히 열기** — 폴더를 최대 네 개까지 열고 구분선을 끌어 크기를 조절하세요. 9가지 색상의 탭 그룹으로 탭을 정리할 수 있으며, 한 영역만 보도록 바꿔도 다른 영역의 탭은 그대로 남습니다.
+- **작업 구성 저장** — 프로젝트마다 자주 쓰는 폴더, 탭, 그룹 배치를 저장해 두고 한 번에 다시 여세요. 기본 테마 15종과 사용자 지정 테마도 지원합니다.
 - **이름과 경로로 검색** — 주소창에 `청구서/5월`을 입력해 찾거나 지금 연 폴더에서만 목록을 걸러 보세요. [Windows 검색 속도 비교](#search-speed)
 - **사진과 PDF 미리 보기** — 폴더를 벗어나지 않고 파일 내용을 확인할 수 있습니다.
 
 **[Windows 0.10.1의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 시작 폴더를 바꾸지 않고 여러 서버 폴더를 함께 검색할 수 있습니다. 다른 프로그램에서 파일을 추가하거나 이름을 바꾸고, 옮기거나 삭제해도 검색 색인이 자동으로 갱신됩니다. 연결이 끊긴 동안의 변경은 다시 연결할 때 반영됩니다.
+
+**[Mac 0.2.0의 새 기능](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0)** · SFTP 서버 탐색, 영역 간 파일 전송, 서버 자동 저장, 실시간 서버 검색을 지원합니다. 9가지 색상의 탭 그룹과 저장된 그룹, 기본 테마 15종과 OKLCH 사용자 지정 테마, 4개 언어, 압축 파일 내부 탐색 및 최근 항목 보기를 추가했습니다.
 
 <a id="download"></a>
 
@@ -39,21 +42,21 @@
 | 다운로드 | 지원 환경 | 실행 방법 |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 또는 Windows 10 버전 2004 이상 · x64 | 압축을 풀고 `FolderSplitter.exe`를 실행하세요. .NET 런타임이 포함되어 있습니다. |
-| **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) |
+| **[macOS 0.2.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 이상 · Apple Silicon 또는 Intel | 압축을 풀고 앱을 응용 프로그램 폴더로 옮기세요. [Mac 사용법](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.ko.md) · [릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0) |
 
-## Windows에서 시작하기
+## 시작하기
 
-오른쪽 위 지구본 옆에서 언어를 바꿀 수 있습니다. 단축키는 `F1`로 확인하세요.
+오른쪽 위 지구본 옆에서 언어를 바꿀 수 있습니다. 단축키는 `F1` / `⌘?`로 확인하세요.
 
-1. **폴더 두 개 열기** — `Ctrl+2`를 누른 뒤 각 영역을 클릭하고 사이드바에서 폴더를 고르세요. `Ctrl+1`로 돌아가도 숨겨진 영역의 탭은 그대로 남습니다.
-2. **파일 복사하기** — 먼저 파일을 받을 영역을 클릭하세요. 다른 영역에서 파일을 선택하고 `Ctrl+Alt+C`를 누르면 직전에 사용한 영역으로 복사됩니다.
+1. **폴더 두 개 열기** — `Ctrl+2` / `⌥⌘2`를 누른 뒤 각 영역을 클릭하고 사이드바에서 폴더를 고르세요. `Ctrl+1` / `⌥⌘1`로 돌아가도 숨겨진 영역의 탭은 그대로 남습니다.
+2. **파일 복사하기** — 먼저 파일을 받을 영역을 클릭하세요. 다른 영역에서 파일을 선택하고 `Ctrl+Alt+C` / `⌃⌥C`를 누르면 직전에 사용한 영역으로 복사됩니다.
 3. **작업 구성 저장하기** — `작업 구성 → 현재 구성 저장...`을 선택하고 이름을 붙이세요. 다음에 폴더 배치와 탭을 한 번에 불러올 수 있습니다.
 
-기본 설정에서는 Windows에 로그인할 때 앱이 자동으로 시작되고 마지막 창을 닫아도 알림 영역에 남습니다. 앱을 완전히 닫으려면 `설정 → 종료`를 선택하세요.
+Windows에서는 기본 설정으로 로그인할 때 앱이 자동 시작되고 마지막 창을 닫아도 알림 영역에 남습니다(완전히 닫으려면 `설정 → 종료`). macOS에서는 **설정**에서 메뉴 막대에 계속 실행해 두는 옵션을 선택할 수 있습니다.
 
 <a id="sftp"></a>
 
-## 내 PC와 서버를 나란히 열기 (Windows · SFTP)
+## 내 PC와 서버를 나란히 열기 (Windows & macOS · SFTP)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-ko-dark.png">
@@ -62,13 +65,13 @@
 
 왼쪽은 **내 PC의 `Work` 폴더**, 오른쪽은 **SFTP 테스트 서버 `Lab`의 `/data/Research` 폴더**입니다. 이 상태에서 **로컬 · Work에 다운로드**를 누르면 서버에서 선택한 `train.py`가 왼쪽 폴더로 복사됩니다.
 
-1. **연결** — `Ctrl+2`로 화면을 나누고 오른쪽 영역에서 `Ctrl+K`를 누르세요. 서버에 연결하면 탭에 서버 아이콘과 별칭이 표시됩니다.
+1. **연결** — `Ctrl+2` / `⌥⌘2`로 화면을 나누고 오른쪽 영역에서 `Ctrl+K` / `⌘K`를 누르세요. 서버에 연결하면 탭에 서버 아이콘과 별칭이 표시됩니다.
 2. **업로드와 다운로드** — 파일이나 폴더를 반대쪽 영역으로 끌어다 놓으세요. 전송 전에 출발지와 도착지를 확인할 수 있습니다.
-3. **서버에 저장** — 서버의 문서나 코드를 두 번 클릭해 PC에서 편집하세요. **서버 자동 저장** 창을 열어 둔 채 같은 파일에 `Ctrl+S`로 저장하면 서버 원본에 반영됩니다. 다른 이름으로 저장한 파일은 전송되지 않습니다.
+3. **서버에 저장** — 서버의 문서나 코드를 두 번 클릭해 로컬 앱으로 편집하세요(`F4`로 내장 편집기도 열 수 있습니다). **서버 자동 저장** 창을 열어 둔 채 같은 파일에 `Ctrl+S` / `⌘S`로 저장하면 서버 원본에 반영됩니다. 다른 이름으로 저장한 파일은 전송되지 않습니다.
 
 ## 파일 찾기
 
-`Ctrl+L`을 누르고 주소창에 검색어를 입력하면 내 PC와 검색을 켠 서버에서 파일과 폴더를 찾습니다. 지금 연 폴더에서만 찾으려면 `Ctrl+F`를 누르세요.
+`Ctrl+L` / `⌘L`을 누르고 주소창에 검색어를 입력하면 내 컴퓨터와 검색을 켠 서버에서 파일과 폴더를 찾습니다. 지금 연 폴더에서만 찾으려면 `Ctrl+F` / `⌘F`를 누르세요.
 
 | 주소창에 입력 | 찾는 항목 |
 | --- | --- |
@@ -77,12 +80,12 @@
 | `청구서/5월` | `청구서` 폴더 안에서 이름이 `5월`로 시작하는 항목 |
 | `Lab:train.py` | 별칭이 `Lab`인 서버에서만 `train.py` 검색 |
 
-`↑`와 `↓`로 한 줄씩, `Page Up`과 `Page Down`으로 한 화면씩 이동하세요. 파일에 커서를 두고 `Enter`를 누르면 그 파일이 있는 폴더가 열리고 해당 파일이 선택됩니다. `Alt+P`로 사진이나 PDF를 미리 볼 수 있습니다.
+`↑`와 `↓`로 한 줄씩, `Page Up`과 `Page Down`으로 한 화면씩 이동하세요. 파일에 커서를 두고 `Enter`를 누르면 그 파일이 있는 폴더가 열리고 해당 파일이 선택됩니다. `Alt+P` / `⇧⌘P`로 사진이나 PDF를 미리 볼 수 있습니다.
 
 <details>
 <summary><strong>시작 폴더 밖의 서버 파일도 찾으려면?</strong></summary>
 
-`Ctrl+K`로 서버에 연결한 뒤, 검색할 폴더의 빈 곳을 우클릭해 **현재 폴더를 검색에 추가**를 선택하세요. 여러 폴더를 한꺼번에 지정하려면 서버 설정의 **검색 폴더**에 `/data`처럼 절대 경로를 한 줄에 하나씩 입력하세요. 비워 두면 시작 폴더를 검색합니다. 실시간 감시가 안 되는 폴더는 순서대로 확인하므로 반영이 늦을 수 있습니다.
+`Ctrl+K` / `⌘K`로 서버에 연결한 뒤, 검색할 폴더의 빈 곳을 우클릭해 **현재 폴더를 검색에 추가**를 선택하세요. 여러 폴더를 한꺼번에 지정하려면 서버 설정의 **검색 폴더**에 `/data`처럼 절대 경로를 한 줄에 하나씩 입력하세요. 비워 두면 시작 폴더를 검색합니다. 실시간 감시가 안 되는 폴더는 순서대로 확인하므로 반영이 늦을 수 있습니다.
 
 </details>
 

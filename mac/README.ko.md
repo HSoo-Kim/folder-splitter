@@ -38,7 +38,7 @@
 
 ## 설치
 
-1. [최신 Mac 릴리스](https://github.com/HSoo-Kim/folder-splitter/releases)에서 `folder-splitter-mac.zip`을 내려받아 압축을 풀고, **Folder Splitter**를 **응용 프로그램** 폴더로 옮깁니다. 다운로드 폴더에서 바로 열면 업데이트가 설치되지 않습니다.
+1. [folder-splitter-mac.zip](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)([macOS 0.2.0 릴리스 노트](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0))을 내려받아 압축을 풀고, **Folder Splitter**를 **응용 프로그램** 폴더로 옮깁니다. 다운로드 폴더에서 바로 열면 업데이트가 설치되지 않습니다.
 2. Folder Splitter를 두 번 클릭합니다. Apple 공증을 받지 않은 앱이라 '‘Folder Splitter’을(를) 열지 않음' 경고가 뜹니다. **완료**를 누릅니다(**휴지통으로 이동**이 아님).
 3. 시스템 설정 ▸ 개인정보 보호 및 보안을 열고 아래쪽 '보안'에서 'Mac을 보호하기 위해 ‘Folder Splitter’을(를) 차단했습니다.' 옆의 **그래도 열기**를 누른 뒤 암호를 입력합니다. 이 버튼은 2번을 한 뒤 한 시간 동안만 보입니다.
 4. 다시 뜨는 확인 창에서 **그래도 열기**를 누릅니다. 이후에는 그냥 열립니다.
@@ -67,21 +67,32 @@ Finder 단축키는 Finder와 같습니다(⌘N, ⌘T, ⌘W, ⇧⌘N, ⌘D, ⌘I
 
 | 키 | 동작 |
 |---|---|
-| ⌥⌘1 – ⌥⌘4 | 영역 1~4개 |
+| ⌥⌘1 – ⌥⌘4 | 영역 1~4개 (`⇧⌥⌘3`: 왼쪽 하나, 오른쪽 둘) |
 | ⌃1 – ⌃4 | 영역 1~4로 이동 |
 | ⌥⌘] / ⌥⌘[ 또는 F6 / ⇧F6 | 다음 / 이전 영역 |
-| ⌃⇥ / ⌃⇧⇥ | 다음 / 이전 탭 보기 |
-| ⇧⌘T | 마지막으로 닫은 탭 또는 영역 다시 열기 |
-| ⌘L | 이름으로 파일 검색(주소 막대) |
+| ⌃⇥ / ⌃⇧⇥ 또는 ⇧⌘] / ⇧⌘[ | 다음 / 이전 탭 보기 |
+| ⌃⇧PgUp / ⌃⇧PgDn | 현재 탭 순서 이동 (그룹 경계 이동 포함) |
+| ⌃⇧F6 | 탭 표시줄로 포커스 이동 |
+| ⌥⇧C | 현재 그룹에 새 탭 추가 |
+| ⌥⇧W | 현재 그룹 닫기 |
+| ⇧⌘T | 마지막으로 닫은 탭, 그룹 또는 영역 다시 열기 |
+| ⌘↩ / ⌃↩ | 폴더를 앞쪽 / 백그라운드 새 탭에서 열기 |
+| ⌘K / ⌃K | SFTP 서버 연결 및 관리 |
+| F4 | 내장 SFTP 텍스트 편집기로 열기 |
+| ⌃⇧. | 서버 숨김 파일 표시 / 숨기기 |
+| ⌘L | 로컬 및 서버 파일 검색(주소 막대) |
 | ⌘F | 이 폴더 필터 |
+| F2 | 이름 변경(여러 항목 선택 시 일괄 이름 변경) |
+| F5 | 새로고침 |
 | ⌃⌥C / ⌃⌥X | 선택 항목을 다른 영역으로 복사 / 이동 |
 | ⌃⌥O | 다른 영역에서 이 폴더 열기 |
 | ⌥⌘C | 경로 이름 복사 |
 | ⌥⌘V | 항목을 여기로 이동 |
-| ⇧⌘P | 미리보기 보기/가리기 |
+| ⇧⌘P / ⌥P | 미리보기 보기 / 가리기 |
+| ⌃⇧F11 | 상단 도구 모음 고정 / 해제 |
 | ⌘+ / ⌘- | 텍스트 크게 / 작게 |
 | ⌃⌥⌘F | 어느 앱에서든 Folder Splitter를 앞으로(설정에서 변경) |
-| ⌘? | 모든 단축키 |
+| F1 / ⌘? | 모든 단축키 |
 
 ## 업데이트
 
@@ -100,17 +111,21 @@ Windows와 함께 내는 릴리스(태그 `vX.Y.Z`에 `folder-splitter-win-x64.z
 ## 데이터
 
 - 세션과 설정: `~/Library/Application Support/Folder Splitter/session.json` (직전 버전은 `session.json.bak`)
+- SFTP 서버 프로필: `~/Library/Application Support/Folder Splitter/session.sftp.json` (서버 별칭, 연결 정보 및 설정; 비밀번호와 SSH 키 암호는 디스크나 키체인에 저장하지 않음)
+- SFTP 검색 캐시: `~/Library/Application Support/Folder Splitter/session.sftp-catalog/` (색인한 원격 파일 이름과 경로의 선택적 로컬 캐시)
 - 검색 색인: `~/Library/Application Support/Folder Splitter/Search/paths.v1.index`
 - 색인하지 않는 곳(폴더 자체는 이름으로 찾을 수 있음): `/System`, `/Library`, `/private`, `/usr`, `/opt`, `/Volumes`, `~/Library`(iCloud Drive와 `~/Library/CloudStorage`의 Dropbox·Google Drive·OneDrive 등 클라우드 폴더는 색인함; 클라우드에만 있는 폴더를 내려받지는 않음), `~/.Trash`, `~/.dropbox`, `.git`·`node_modules` 내용, 패키지(`.app` 등) 내용, 설정 ▸ 검색에서 제외한 폴더
-- 네트워크: 업데이트 확인만 합니다. 실행할 때, 1시간마다, 15분 이상 지나 앱으로 돌아올 때 `api.github.com`에서 릴리스 정보만 읽습니다(조건부 요청이라 바뀌지 않은 응답은 공용 요청 한도를 쓰지 않습니다). 사용자·기기·파일 정보는 보내지 않습니다. 설정 ▸ 일반에서 끌 수 있습니다.
+- 네트워크: 자동 업데이트 확인과 사용자가 직접 연결한 SFTP 서버 통신만 수행합니다. 업데이트 확인은 실행할 때, 1시간마다, 15분 이상 지나 앱으로 돌아올 때 `api.github.com`에서 릴리스 정보만 읽습니다(조건부 요청이라 바뀌지 않은 응답은 공용 요청 한도를 쓰지 않으며 사용자·기기·파일 정보는 보내지 않습니다. 설정 ▸ 일반에서 끌 수 있습니다). SFTP 서버에 직접 연결하지 않으면 그 외의 네트워크 통신은 없습니다.
 
 ## 개발
 
 ```text
-Sources/Shared/   Foundation 전용 계약: 설정, 모델, 경로 해석, 포맷
-Sources/Core/     검색 엔진, 세션·배치 모델, 파일 작업 엔진(AppKit 없음)
-Sources/App/      AppKit: Main(윈도우, 영역, 메뉴, 세션, QA 하네스), Chrome(탭, 주소 막대,
-                  도킹 오버레이), FileList, Sidebar, Preview, FileOperations,
+Sources/Shared/   Foundation 전용 계약: 설정, 모델, 경로 해석, 포맷, SFTP 계약
+Sources/Core/     검색 엔진, 세션·배치 모델, 파일 작업 엔진, 클라우드, 업데이터,
+                  SFTP(프로토콜, 세션, 카탈로그, 자동 저장; AppKit 없음)
+Sources/App/      AppKit: Main(윈도우, 영역, 메뉴, 세션, QA 하네스), Chrome(탭, 탭 그룹, 주소 막대,
+                  도킹 오버레이), Contracts, FileList, Sidebar, Preview, FileOperations,
+                  SFTP(브라우저, 전송, 텍스트 편집기, 자동 저장 창, 프로필),
                   Models(시트), Settings, System(단축키, 기본 뷰어)
 Tests/            Swift Testing 테스트
 scripts/          build, test, typecheck, qa, install, package
@@ -120,7 +135,8 @@ SwiftPM은 쓰지 않습니다. 일부 Command Line Tools 설치본은 `PackageD
 
 ```sh
 scripts/build.sh [--debug]     # build/Folder Splitter.app (릴리스는 Apple 실리콘·Intel 공용)
-scripts/test.sh                # 단위 테스트(검색, 모델, 파일 작업, 미리보기 메타데이터)
+scripts/test.sh                # 7개 테스트 스위트 전체 실행(Search, Models, FileOps, Update, Cloud,
+                               # /usr/libexec/sftp-server 기반 SFTP 통합 테스트, Preview)
 scripts/package.sh             # build/folder-splitter-mac.zip (공용): 다른 Mac 배포·릴리스용
 scripts/qa.sh [--lang en|ko] [--arch x86_64] [--onscreen]
                                # 실제 앱을 키보드·마우스 이벤트, Apple Event, 윈도우 캡처로

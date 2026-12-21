@@ -38,7 +38,7 @@ Light and dark appearance, Reduce Motion, Reduce Transparency and Increase Contr
 
 ## Install
 
-1. Download `folder-splitter-mac.zip` from the [latest Mac release](https://github.com/HSoo-Kim/folder-splitter/releases), unzip it and move **Folder Splitter** to **Applications**. Opened straight from Downloads, it can't install updates.
+1. Download [folder-splitter-mac.zip](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip) ([macOS 0.2.0 release notes](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0)), unzip it and move **Folder Splitter** to **Applications**. Opened straight from Downloads, it can't install updates.
 2. Double-click Folder Splitter. The app isn't notarized by Apple, so macOS says "“Folder Splitter” Not Opened". Click **Done** (not **Move to Trash**).
 3. Open System Settings ▸ Privacy & Security, scroll to Security, and next to "“Folder Splitter” was blocked to protect your Mac." click **Open Anyway**, then enter your password. The button appears for about an hour after step 2.
 4. In the confirmation that follows, click **Open Anyway**. From then on it opens normally.
@@ -67,21 +67,32 @@ Finder's shortcuts work as in Finder (⌘N, ⌘T, ⌘W, ⇧⌘N, ⌘D, ⌘I, ⌘
 
 | Key | Action |
 |---|---|
-| ⌥⌘1 – ⌥⌘4 | 1–4 panes |
+| ⌥⌘1 – ⌥⌘4 | 1–4 panes (`⇧⌥⌘3` for one left, two right) |
 | ⌃1 – ⌃4 | Go to pane 1–4 |
 | ⌥⌘] / ⌥⌘[ or F6 / ⇧F6 | Next / previous pane |
-| ⌃⇥ / ⌃⇧⇥ | Next / previous tab |
-| ⇧⌘T | Reopen the last closed tab or pane |
-| ⌘L | Search files by name (address bar) |
+| ⌃⇥ / ⌃⇧⇥ or ⇧⌘] / ⇧⌘[ | Next / previous tab |
+| ⌃⇧PgUp / ⌃⇧PgDn | Reorder active tab (crosses group boundary) |
+| ⌃⇧F6 | Focus tab strip |
+| ⌥⇧C | New tab in active group |
+| ⌥⇧W | Close active group |
+| ⇧⌘T | Reopen the last closed tab, group or pane |
+| ⌘↩ / ⌃↩ | Open folder in foreground / background tab |
+| ⌘K / ⌃K | Connect to or manage SFTP servers |
+| F4 | Open server file in built-in text editor |
+| ⌃⇧. | Show / hide server dotfiles |
+| ⌘L | Search local and server files (address bar) |
 | ⌘F | Filter the current folder |
+| F2 | Rename (bulk rename when multiple items are selected) |
+| F5 | Refresh |
 | ⌃⌥C / ⌃⌥X | Copy / move the selection to the other pane |
 | ⌃⌥O | Open this folder in the other pane |
 | ⌥⌘C | Copy path |
 | ⌥⌘V | Move item here |
-| ⇧⌘P | Preview pane |
+| ⇧⌘P / ⌥P | Preview pane |
+| ⌃⇧F11 | Pin / unpin the global toolbar |
 | ⌘+ / ⌘- | Text size |
 | ⌃⌥⌘F | Bring Folder Splitter to the front from any app (configurable) |
-| ⌘? | All shortcuts |
+| F1 / ⌘? | All shortcuts |
 
 ## Updates
 
@@ -100,17 +111,21 @@ A combined release (tag `vX.Y.Z` with both `folder-splitter-win-x64.zip` and `fo
 ## Data
 
 - Session and settings: `~/Library/Application Support/Folder Splitter/session.json` (previous version kept as `session.json.bak`)
+- SFTP server profiles: `~/Library/Application Support/Folder Splitter/session.sftp.json` (server aliases, endpoints and settings; passwords and SSH key passphrases are never saved on disk or in Keychain)
+- SFTP search cache: `~/Library/Application Support/Folder Splitter/session.sftp-catalog/` (optional local cache of indexed remote file names and paths)
 - Search index: `~/Library/Application Support/Folder Splitter/Search/paths.v1.index`
 - Not indexed (the folders themselves are still found by name): `/System`, `/Library`, `/private`, `/usr`, `/opt`, `/Volumes`, `~/Library` (except iCloud Drive and the cloud folders in `~/Library/CloudStorage` — Dropbox, Google Drive, OneDrive …, which are indexed without downloading cloud-only folders), `~/.Trash`, `~/.dropbox`, `.git` and `node_modules` contents, package contents (`.app` …), plus folders you exclude in Settings ▸ Search.
-- Network: only the update check. At launch, every hour, and when the app comes back after 15 minutes or more, it reads release information from `api.github.com` (conditional requests, so unchanged answers don't use the shared rate limit). No user, machine or file information is sent. Turn it off in Settings ▸ General.
+- Network: automatic update checks and SFTP connections only to servers you explicitly connect to. At launch, every hour, and when the app comes back after 15 minutes or more, the update check reads release information from `api.github.com` (conditional requests, so unchanged answers don't use the shared rate limit; no user, machine or file information is sent; turn it off in Settings ▸ General). No other network traffic occurs unless you connect to an SFTP server.
 
 ## Development
 
 ```text
-Sources/Shared/   Foundation-only contracts: settings, models, path parsing, formatting
-Sources/Core/     Search engine, session/layout models, file-operation engine (no AppKit)
-Sources/App/      AppKit: Main (window, panes, menus, session, QA harness), Chrome (tabs,
-                  address bar, dock overlay), FileList, Sidebar, Preview, FileOperations,
+Sources/Shared/   Foundation-only contracts: settings, models, path parsing, formatting, SFTP contracts
+Sources/Core/     Search engine, session/layout models, file-operation engine, cloud, updater,
+                  SFTP (protocol, sessions, catalog, Auto Save; no AppKit)
+Sources/App/      AppKit: Main (window, panes, menus, session, QA harness), Chrome (tabs, tab groups,
+                  address bar, dock overlay), Contracts, FileList, Sidebar, Preview, FileOperations,
+                  SFTP (browser, transfers, text editor, Auto Save window, profiles),
                   Models (sheets), Settings, System (hotkey, default viewer)
 Tests/            Swift Testing suites
 scripts/          build, test, typecheck, qa, install, package
@@ -120,7 +135,8 @@ SwiftPM isn't used: some Command Line Tools installs ship mismatched `PackageDes
 
 ```sh
 scripts/build.sh [--debug]     # build/Folder Splitter.app (release builds are universal)
-scripts/test.sh                # unit tests (search, models, file operations, preview metadata)
+scripts/test.sh                # runs all 7 suites (Search, Models, FileOps, Update, Cloud,
+                               # SFTP integration tests against /usr/libexec/sftp-server, Preview)
 scripts/package.sh             # build/folder-splitter-mac.zip (universal) for other Macs and releases
 scripts/qa.sh [--lang en|ko] [--arch x86_64] [--onscreen]
                                # end-to-end QA: drives the real app with keyboard and mouse
