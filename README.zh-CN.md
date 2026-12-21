@@ -55,6 +55,13 @@
 
 ## 并排打开本地与服务器文件夹（Windows 版 · SFTP）
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-zh-CN-dark.png">
+  <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-zh-CN-light.png" alt="侧边栏显示 Lab 已连接，右侧服务器中已选中 train.py，可以下载到左侧的本地文件夹 Work。">
+</picture>
+
+左侧是**本机的 `Work` 文件夹**，右侧是**已连接的 SFTP 测试服务器 `Lab` 上的 `/data/Research` 文件夹**。单击右侧的下载按钮，即可将选中的 `train.py` 复制到左侧文件夹。
+
 1. **连接。** 按 `Ctrl+2` 分栏，单击右侧窗格，再按 `Ctrl+K`。连接成功后，标签页会显示服务器图标和别名。
 2. **上传与下载。** 将文件或文件夹拖到另一侧窗格。传输前可确认来源和目标位置。
 3. **保存到服务器。** 双击服务器上的文档或代码文件，在本机编辑。保持**服务器自动保存**窗口开启，按 `Ctrl+S` 保存原文件即可更新服务器上的文件。另存为其他名称的文件不会上传。

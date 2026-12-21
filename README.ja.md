@@ -55,6 +55,13 @@
 
 ## PC とサーバーのフォルダーを並べて開く（Windows 版・SFTP）
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-ja-dark.png">
+  <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/sftp-ja-light.png" alt="サイドバーに Lab が接続済みと表示され、右のサーバーで選択した train.py を左のローカルフォルダー Work に保存できる状態">
+</picture>
+
+左は **PC の `Work` フォルダー**、右は **接続中の SFTP テストサーバー `Lab` の `/data/Research`** です。右側のダウンロードボタンを押すと、選択した `train.py` が左のフォルダーにコピーされます。
+
 1. **接続。** `Ctrl+2` で画面を分割し、右のペインをクリックして `Ctrl+K` を押します。接続するとタブにサーバーのアイコンと別名が表示されます。
 2. **アップロードとダウンロード。** ファイルやフォルダーを反対側のペインにドラッグします。転送前にコピー元とコピー先を確認できます。
 3. **サーバーに保存。** サーバー上の文書やコードをダブルクリックし、PC で編集します。**サーバーに自動保存** ウィンドウを開いたまま `Ctrl+S` で上書き保存すると、サーバーの元ファイルに反映されます。別名で保存したファイルは転送されません。
