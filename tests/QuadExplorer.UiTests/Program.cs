@@ -1928,11 +1928,14 @@ internal static partial class Program
                             language + " selector refreshes toolbar labels and hover text");
                         var up = Descendants(pane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 Up (Alt+Up)");
                         var go = Descendants(pane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 go to address");
+                        var refresh = Descendants(pane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 Refresh");
                         var choose = Descendants(pane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 Choose folder");
                         Check(pane.ToolTipFor(up) == text.T("Up (Alt+Up)")
                             && pane.ToolTipFor(go) == text.T("Go to typed address (Enter)")
                             && pane.ToolTipFor(choose) == text.T("Browse for a folder: open folder picker"),
                             language + " navigation tooltips retain parent, address and picker meanings");
+                        Check(refresh.Visible && refresh.Enabled && pane.ToolTipFor(refresh) == text.T("Refresh (F5)"),
+                            language + " local refresh button is visible, enabled and has localized tooltip");
                         Check(quickAccess.Items[0]!.ToString() == text.T("Home")
                             && favorites.Items[0]!.ToString() == favoriteName
                             && quickAccess.SelectedIndex == 2 && favorites.SelectedIndex == 0

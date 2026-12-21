@@ -312,6 +312,9 @@ internal static partial class Program
                 var newRemote = Path.Join(tree, "source/projects/results/fresh.txt");
                 File.WriteAllText(newRemote, "visible on refresh");
                 var refresh = Descendants(right).OfType<Button>().Single(b => b.AccessibleName == "Pane 2 Refresh");
+                var serverChoose = Descendants(right).OfType<Button>().Single(b => b.AccessibleName == "Pane 2 Choose folder");
+                Check(!serverChoose.Visible && right.ToolTipFor(refresh) == ui.T("Refresh (F5)"),
+                    "Server tab hides Choose folder and uses the shared Refresh tooltip");
                 refresh.PerformClick();
                 while (!browser.CanTransfer) await Task.Delay(10, scanDeadline.Token);
                 Check(refresh.Visible && browser.ItemCount == 2, "Server refresh button reloads the current directory after an external change");

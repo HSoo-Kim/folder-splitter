@@ -74,7 +74,7 @@ public sealed partial class ExplorerPane : UserControl
         ForeColor = Theme.Muted, BackColor = Color.White, Padding = new Padding(20)
     };
     private readonly TextBox address;
-    private readonly Button choose, forward;
+    private readonly Button refresh, choose, forward;
     private readonly PaneStatusLabel status;
     private readonly Panel activeLine;
     private readonly ToolTip tips = new() { ShowAlways = true, AutoPopDelay = 10000 };
@@ -166,14 +166,12 @@ public sealed partial class ExplorerPane : UserControl
         var navigation = new TableLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 8, RowCount = 1,
+            ColumnCount = 9, RowCount = 1,
             Padding = new Padding(5, 4, 5, 4), BackColor = Color.White
         };
         for (int i = 0; i < 4; i++) navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < 4; i++) navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var back = AddButton(navigation, 0, "\uE72B", "Back (Alt+Left)", () => Travel(0x4000));
         forward = AddButton(navigation, 1, "\uE72A", "Forward (Alt+Right)", () => Travel(0x8000));
         foreach (var travel in new[] { back, forward })
@@ -250,12 +248,9 @@ public sealed partial class ExplorerPane : UserControl
         go.Padding = new Padding(5);
         BindTip(go, "Go to typed address (Enter)");
         navigation.Controls.Add(go, 5, 0);
-        choose = AddButton(navigation, 6, "\uE838", "Choose folder", () =>
-        {
-            if (ActiveRemote == null) ChooseFolder();
-            else RefreshFolder();
-        });
-        AddButton(navigation, 7, "\uE713", "Pane options", ShowOptions);
+        refresh = AddButton(navigation, 6, "\uE72C", "Refresh", RefreshFolder);
+        choose = AddButton(navigation, 7, "\uE838", "Choose folder", ChooseFolder);
+        AddButton(navigation, 8, "\uE713", "Pane options", ShowOptions);
         navigation.SizeChanged += (_, _) =>
         {
             // Keep the address usable in a narrow split. Enter still submits a typed address.
@@ -514,6 +509,7 @@ public sealed partial class ExplorerPane : UserControl
         button.Padding = new Padding(5);
         BindTip(button, name switch
         {
+            "Refresh" => "Refresh (F5)",
             "Choose folder" => "Browse for a folder: open folder picker",
             "Pane options" => "Pane options: view mode, refresh, favorites",
             "Back (Alt+Left)" => "Back (Alt+Left); right-click for recent locations",

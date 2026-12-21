@@ -31,8 +31,8 @@ public sealed partial class ExplorerPane
 
     private void FitNavigation(int width)
     {
-        bool server = ActiveRemote != null;
-        choose.Visible = width >= (server ? 285 : 310);
+        choose.Visible = ActiveRemote == null && width >= 340;
+        refresh.Visible = width >= 285;
         forward.Visible = width >= 310;
     }
 
@@ -47,10 +47,8 @@ public sealed partial class ExplorerPane
         sourceLabel.BackColor = remote ? Theme.Selected : Theme.Canvas;
         sourceLabel.AccessibleName = sourceLabel.Text;
         tips.SetToolTip(sourceLabel, ActiveRemote?.DisplayPath ?? text.T("Local"));
+        refresh.Enabled = ActiveView != null || remote;
         if (choose.Parent is { } navigation) FitNavigation(navigation.ClientSize.Width * 96 / navigation.DeviceDpi);
-        choose.Text = remote ? "\uE72C" : "\uE838";
-        choose.AccessibleName = $"Pane {PaneNumber} " + (remote ? "Refresh" : "Choose folder");
-        tips.SetToolTip(choose, text.T(remote ? "Refresh    F5" : "Browse for a folder: open folder picker"));
     }
 
     private List<(string, string)> ServerSegments(SftpPath location)

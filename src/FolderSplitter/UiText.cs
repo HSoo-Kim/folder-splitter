@@ -570,6 +570,7 @@ public sealed class UiText
         ["Back (Alt+Left)"] = ("뒤로 이동 (Alt+←)", "后退 (Alt+←)", "戻る (Alt+←)"),
         ["Forward (Alt+Right)"] = ("앞으로 이동 (Alt+→)", "前进 (Alt+→)", "進む (Alt+→)"),
         ["Up (Alt+Up)"] = ("상위 폴더로 이동 (Alt+↑)", "转到上级文件夹 (Alt+↑)", "上のフォルダーへ移動 (Alt+↑)"),
+        ["Refresh (F5)"] = ("새로고침 (F5)", "刷新 (F5)", "最新の情報に更新 (F5)"),
         ["Choose folder"] = ("폴더 선택", "选择文件夹", "フォルダーを選択"),
         ["Browse for a folder: open folder picker"] = ("폴더 찾아보기 — 폴더 선택 창 열기", "浏览文件夹：打开文件夹选择窗口", "フォルダーの参照：フォルダー選択ダイアログを開く"),
         ["Pane options"] = ("영역 옵션", "窗格选项", "ペイン オプション"),
@@ -765,7 +766,7 @@ public sealed class UiText
             F5   새로고침
             Ctrl+D   현재 폴더 고정
             폴더를 즐겨찾기 목록에 끌어 놓거나 폴더 우클릭 > Folder Splitter 즐겨찾기에 추가로도 추가할 수 있습니다.
-            폴더 선택 버튼은 폴더 선택 창을 엽니다.
+            주소창 옆 새로고침 버튼으로 폴더를 다시 읽습니다(F5). 폴더 선택 버튼은 폴더 선택 창을 엽니다.
 
             파일
             Windows 메뉴 및 영역 간 파일 끌어 놓기를 사용하세요.
@@ -829,7 +830,7 @@ public sealed class UiText
             F5   刷新
             Ctrl+D   固定当前文件夹
             也可将文件夹拖到收藏夹，或右键单击文件夹 > 添加到 Folder Splitter 收藏夹。
-            选择文件夹按钮打开文件夹选择窗口。
+            地址栏旁的刷新按钮可重新读取文件夹 (F5)。选择文件夹按钮可打开文件夹选择器。
 
             文件
             使用 Windows 右键菜单，在窗格之间拖放文件。
@@ -893,7 +894,7 @@ public sealed class UiText
             F5   最新の情報に更新
             Ctrl+D   現在のフォルダーをピン留め
             フォルダーをお気に入りにドロップするか、フォルダーを右クリック > Folder Splitter のお気に入りに追加でも追加できます。
-            フォルダーを選択 ボタンでフォルダー選択ダイアログを開きます。
+            アドレス バー横の更新ボタンでフォルダーを再読み込みします (F5)。フォルダーを選択 ボタンでフォルダー選択ダイアログを開きます。
 
             ファイル
             Windows のコンテキスト メニューを使い、ペイン間でファイルをドラッグできます。
@@ -959,7 +960,7 @@ public sealed class UiText
         F5   Refresh
         Ctrl+D   Pin current folder
         You can also drop folders on Favorites, or right-click a folder > Add to Folder Splitter favorites.
-        Choose folder opens the folder picker.
+        The refresh button next to the address bar reloads the folder (F5). Choose folder opens the folder picker.
 
         FILES
         Use Windows context menus and drag files between panes.

@@ -258,6 +258,60 @@ internal static partial class Program
                         form.SetLanguage(language);
                         await PnHelp(form, language);
                     }
+
+                    // Dedicated local refresh button: disabled on a blank tab and kept visible longer
+                    // than Choose folder in a narrow pane. F5 and this button share RefreshFolder().
+                    var refreshPane = panes[0];
+                    var refreshButton = Descendants(refreshPane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 Refresh");
+                    var chooseButton = Descendants(refreshPane).OfType<Button>().Single(b => b.AccessibleName == "Pane 1 Choose folder");
+                    var navigationRow = refreshButton.Parent!;
+                    Check(refreshButton.Visible && refreshButton.Enabled
+                        && refreshPane.ToolTipFor(refreshButton) == new UiText(form.Language).T("Refresh (F5)"),
+                        "local refresh button is visible, enabled and has the expected tooltip");
+
+                    refreshPane.AddBlankTab();
+                    Check(!refreshButton.Enabled, "local refresh button is disabled on a blank tab");
+                    await PaneChange(refreshPane, () => refreshPane.Navigate(folders[4]),
+                        () => refreshPane.ActiveView is { HasNavigated: true } && PnSame(refreshPane.CurrentPath, folders[4]));
+                    Check(refreshButton.Enabled, "local refresh button re-enables after a blank tab navigates to a folder");
+                    refreshPane.CloseTab(remember: false);
+
+                    bool sidebarWasVisible = Descendants(form).OfType<ListBox>()
+                        .Any(list => list.AccessibleName == "Quick access" && list.Visible);
+                    bool hidSidebar = false;
+                    var savedSize = form.Size;
+                    int wideWidth = navigationRow.ClientSize.Width * 96 / navigationRow.DeviceDpi;
+                    Check(wideWidth >= 340 && refreshButton.Visible && chooseButton.Visible,
+                        $"wide navigation row ({wideWidth} logical px) shows both refresh and choose folder");
+                    try
+                    {
+                        ClickLayout(form, 2);
+                        await NativeAppearanceDispatch(form);
+                        var split = refreshPane.Parent!.Controls.OfType<SplitContainer>().Single();
+                        int targetNarrow = (int)Math.Round(310 * navigationRow.DeviceDpi / 96d) + refreshPane.Padding.Horizontal;
+                        if (split.Width - split.Panel2MinSize - split.SplitterWidth < targetNarrow && sidebarWasVisible)
+                        {
+                            form.SetSidebarVisible(false);
+                            hidSidebar = true;
+                            await NativeAppearanceDispatch(form);
+                        }
+                        int maxDistance = Math.Max(split.Panel1MinSize, split.Width - split.Panel2MinSize - split.SplitterWidth);
+                        split.SplitterDistance = Math.Clamp(targetNarrow, split.Panel1MinSize, maxDistance);
+                        await NativeAppearanceDispatch(form);
+                        int narrowWidth = navigationRow.ClientSize.Width * 96 / navigationRow.DeviceDpi;
+                        Check(narrowWidth >= 285 && narrowWidth <= 339 && refreshButton.Visible && !chooseButton.Visible,
+                            $"narrow navigation row ({narrowWidth} logical px) keeps refresh visible and hides choose folder");
+                    }
+                    finally
+                    {
+                        if (hidSidebar) form.SetSidebarVisible(true);
+                        ClickLayout(form, 1);
+                        form.Size = savedSize;
+                    }
+                    await NativeAppearanceDispatch(form);
+                    int restoredWidth = navigationRow.ClientSize.Width * 96 / navigationRow.DeviceDpi;
+                    Check(restoredWidth >= 340 && refreshButton.Visible && chooseButton.Visible,
+                        $"restored wide navigation row ({restoredWidth} logical px) shows both refresh and choose folder");
                 }
                 catch (Exception ex) { failures++; Console.Error.WriteLine("FAIL pane navigation: " + ex); }
                 finally { form.ExitApplication(); }
