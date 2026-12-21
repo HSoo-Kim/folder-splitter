@@ -7,13 +7,13 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     private let model = SettingsModel()
 
     private init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 640),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 680),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         super.init(window: window)
-        window.title = tr("Settings", "설정")
+        window.title = tr("Settings", "설정", "设置", "設定")
         window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
-        window.minSize = NSSize(width: 610, height: 640)
+        window.minSize = NSSize(width: 620, height: 620)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.setFrameAutosaveName("SettingsWindow")
@@ -32,7 +32,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     func show() {
         model.refreshSearch()
         model.refreshSystemState()
-        window?.title = tr("Settings", "설정")
+        window?.title = tr("Settings", "설정", "设置", "設定")
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.bringForward()

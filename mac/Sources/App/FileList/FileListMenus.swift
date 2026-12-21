@@ -73,6 +73,11 @@ enum FinderTags {
 }
 
 extension FileListViewController: NSMenuDelegate {
+    private static let windowsViewModes: [ViewMode] = [
+        .extraLargeIcons, .largeIcons, .mediumIcons, .smallIcons,
+        .compactList, .list, .tiles, .content
+    ]
+
     func contextMenu(for item: FileItem?) -> NSMenu {
         host?.fileListDidActivate(self)
         view.window?.makeFirstResponder(isIconView ? collection : outline)
@@ -84,80 +89,95 @@ extension FileListViewController: NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         if item != nil {
-            addCommand(tr("Open", "열기"), #selector(openSelection(_:)), to: menu)
+            addCommand(tr("Open", "열기", "打开", "開く"), #selector(openSelection(_:)), to: menu)
             if selectedItems.allSatisfy(\.isDirectory) {
-                addCommand(tr("Open in New Tab", "새로운 탭에서 열기"), #selector(openSelectionInNewTab(_:)), to: menu)
-                addCommand(tr("Open in Other Pane", "다른 영역에서 열기"), #selector(openSelectionInOtherPane(_:)), to: menu)
-                let newPane = addCommand(tr("Open in New Pane", "새로운 영역에서 열기"), nil, to: menu)
+                addCommand(uiText("Open in new tab"), #selector(openSelectionInNewTab(_:)), to: menu)
+                addCommand(tr("Open in Other Pane", "다른 영역에서 열기", "在另一个窗格中打开", "別のペインで開く"), #selector(openSelectionInOtherPane(_:)), to: menu)
+                let newPane = addCommand(uiText("Open in new pane"), nil, to: menu)
                 let paneMenu = NSMenu(title: newPane.title)
-                addCommand(tr("Right", "오른쪽"), #selector(openInNewPaneRight(_:)), to: paneMenu)
-                addCommand(tr("Below", "아래쪽"), #selector(openInNewPaneBelow(_:)), to: paneMenu)
+                addCommand(uiText("Right"), #selector(openInNewPaneRight(_:)), to: paneMenu)
+                addCommand(uiText("Bottom"), #selector(openInNewPaneBelow(_:)), to: paneMenu)
                 newPane.submenu = paneMenu
             } else {
-                let openWith = addCommand(tr("Open With", "다음으로 열기"), nil, to: menu)
+                let openWith = addCommand(tr("Open With", "다음으로 열기", "打开方式", "このアプリケーションで開く"), nil, to: menu)
                 openWith.submenu = openWithMenu()
             }
             if selectedURLs.contains(where: { ubiquitousDownloads[$0] == false }) {
-                addCommand(tr("Download Now", "지금 다운로드"), #selector(downloadCloudSelection(_:)), to: menu)
+                addCommand(tr("Download Now", "지금 다운로드", "立即下载", "今すぐダウンロード"), #selector(downloadCloudSelection(_:)), to: menu)
             }
             if selectedURLs.contains(where: { ubiquitousDownloads[$0] == true }) {
-                addCommand(tr("Remove Download", "다운로드 제거"), #selector(removeCloudDownload(_:)), to: menu)
+                addCommand(tr("Remove Download", "다운로드 제거", "移除下载项", "ダウンロードを削除"), #selector(removeCloudDownload(_:)), to: menu)
             }
             menu.addItem(.separator())
-            addCommand(tr("Move to Trash", "휴지통으로 이동"), #selector(moveToTrash(_:)), to: menu)
+            addCommand(uiText("Move to Trash"), #selector(moveToTrash(_:)), to: menu)
             menu.addItem(.separator())
-            addCommand(tr("Get Info", "정보 가져오기"), #selector(getInfo(_:)), to: menu)
-            addCommand(tr("Rename", "이름 변경"), #selector(renameSelection(_:)), to: menu)
-            addCommand(tr("Compress", "압축"), #selector(compressSelection(_:)), to: menu)
-            addCommand(tr("Duplicate", "복제"), #selector(duplicateSelection(_:)), to: menu)
-            addCommand(tr("Make Alias", "가상본 만들기"), #selector(makeAlias(_:)), to: menu)
+            addCommand(uiText("Get Info"), #selector(getInfo(_:)), to: menu)
+            addCommand(uiText("Rename"), #selector(renameSelection(_:)), to: menu)
+            addCommand(uiText("Compress"), #selector(compressSelection(_:)), to: menu)
+            if selectedArchiveURL != nil {
+                addCommand(uiText("Extract all") + "…", #selector(extractArchive(_:)), to: menu)
+            }
+            addCommand(uiText("Duplicate"), #selector(duplicateSelection(_:)), to: menu)
+            addCommand(tr("Make Alias", "가상본 만들기", "制作替身", "エイリアスを作成"), #selector(makeAlias(_:)), to: menu)
             if selectedItems.contains(where: { $0.isAlias || $0.isSymbolicLink }) {
-                addCommand(tr("Show Original", "원본 보기"), #selector(showOriginal(_:)), to: menu)
+                addCommand(tr("Show Original", "원본 보기", "显示原身", "オリジナルを表示"), #selector(showOriginal(_:)), to: menu)
             }
-            addCommand(tr("Quick Look", "훑어보기"), #selector(toggleQuickLook(_:)), to: menu)
+            addCommand(uiText("Quick Look"), #selector(toggleQuickLook(_:)), to: menu)
             let share = NSSharingServicePicker(items: selectedURLs).standardShareMenuItem
-            share.title = tr("Share", "공유")
+            share.title = tr("Share", "공유", "共享", "共有")
             menu.addItem(share)
             menu.addItem(.separator())
-            addCommand(tr("Copy", "복사하기"), #selector(copy(_:)), to: menu)
-            addCommand(tr("Cut", "오려두기"), #selector(cut(_:)), to: menu)
-            addCommand(tr("Copy as Pathname", "경로 이름 복사"), #selector(copyPath(_:)), to: menu)
-            addCommand(tr("Copy to Other Pane", "다른 영역으로 복사"), #selector(copyToOtherPane(_:)), to: menu)
-            addCommand(tr("Move to Other Pane", "다른 영역으로 이동"), #selector(moveToOtherPane(_:)), to: menu)
-            addCommand(tr("Paste Items", "항목 붙여넣기"), #selector(paste(_:)), to: menu)
-            addCommand(tr("Move Items Here", "항목을 여기로 이동"), #selector(pasteAsMove(_:)), to: menu)
+            addCommand(uiText("Copy"), #selector(copy(_:)), to: menu)
+            addCommand(uiText("Cut"), #selector(cut(_:)), to: menu)
+            addCommand(tr("Copy as Pathname", "경로 이름 복사", "拷贝路径名称", "パス名をコピー"), #selector(copyPath(_:)), to: menu)
+            addCommand(tr("Copy to Other Pane", "다른 영역으로 복사", "复制到另一个窗格", "別のペインへコピー"), #selector(copyToOtherPane(_:)), to: menu)
+            addCommand(tr("Move to Other Pane", "다른 영역으로 이동", "移动到另一个窗格", "別のペインへ移動"), #selector(moveToOtherPane(_:)), to: menu)
+            addCommand(tr("Paste Items", "항목 붙여넣기", "粘贴项目", "項目をペースト"), #selector(paste(_:)), to: menu)
+            addCommand(tr("Move Items Here", "항목을 여기로 이동", "将项目移到这里", "項目をここに移動"), #selector(pasteAsMove(_:)), to: menu)
             menu.addItem(.separator())
-            addCommand(tr("New Folder with Selection", "선택 항목을 포함한 새로운 폴더"), #selector(newFolderWithSelection(_:)), to: menu)
-            let tags = addCommand(tr("Tags", "태그"), nil, to: menu)
+            addCommand(tr("New Folder with Selection", "선택 항목을 포함한 새로운 폴더", "用所选项目新建文件夹", "選択項目から新規フォルダー"), #selector(newFolderWithSelection(_:)), to: menu)
+            let tags = addCommand(tr("Tags", "태그", "标签", "タグ"), nil, to: menu)
             tags.submenu = finderTagsMenu()
         } else {
-            addCommand(tr("New Folder", "새로운 폴더"), #selector(newFolder(_:)), to: menu)
+            addCommand(uiText("New Folder"), #selector(newFolder(_:)), to: menu)
             menu.addItem(.separator())
-            addCommand(tr("Paste Items", "항목 붙여넣기"), #selector(paste(_:)), to: menu)
-            addCommand(tr("Move Items Here", "항목을 여기로 이동"), #selector(pasteAsMove(_:)), to: menu)
+            addCommand(tr("Paste Items", "항목 붙여넣기", "粘贴项目", "項目をペースト"), #selector(paste(_:)), to: menu)
+            addCommand(tr("Move Items Here", "항목을 여기로 이동", "将项目移到这里", "項目をここに移動"), #selector(pasteAsMove(_:)), to: menu)
             menu.addItem(.separator())
-            addCommand(tr("Get Info", "정보 가져오기"), #selector(getInfo(_:)), to: menu)
-            addCommand(tr("Copy as Pathname", "경로 이름 복사"), #selector(copyPath(_:)), to: menu)
-            let viewAs = addCommand(tr("View As", "보기 방식"), nil, to: menu)
+            addCommand(uiText("Get Info"), #selector(getInfo(_:)), to: menu)
+            addCommand(tr("Copy as Pathname", "경로 이름 복사", "拷贝路径名称", "パス名をコピー"), #selector(copyPath(_:)), to: menu)
+
+            let viewAs = addCommand(uiText("View"), nil, to: menu)
             let viewMenu = NSMenu(title: viewAs.title)
-            addCommand(tr("as Icons", "아이콘으로 보기"), #selector(setViewModeIcons(_:)), to: viewMenu)
-            addCommand(tr("as List", "목록으로 보기"), #selector(setViewModeList(_:)), to: viewMenu)
+            for mode in Self.windowsViewModes {
+                let menuItem = addCommand(mode.title, #selector(setViewModePreset(_:)), to: viewMenu)
+                menuItem.representedObject = mode
+                if let idx = ViewMode.allCases.firstIndex(of: mode) { menuItem.tag = idx }
+            }
             viewAs.submenu = viewMenu
-            let sort = addCommand(tr("Sort By", "정렬 기준"), nil, to: menu)
+
+            let sort = addCommand(uiText("Sort"), nil, to: menu)
             let sortMenu = NSMenu(title: sort.title)
             for (index, key) in SortKey.allCases.enumerated() {
                 addCommand(key.title, #selector(sortBy(_:)), to: sortMenu).tag = index
             }
             sortMenu.addItem(.separator())
-            addCommand(tr("Reverse Sort Order", "정렬 순서 반대로"), #selector(toggleSortDirection(_:)), to: sortMenu)
+            addCommand(tr("Reverse Sort Order", "정렬 순서 반대로", "反转排序顺序", "並べ替え順序を逆にする"), #selector(toggleSortDirection(_:)), to: sortMenu)
+            sortMenu.addItem(.separator())
+            for (index, group) in GroupBy.allCases.enumerated() {
+                let groupItem = addCommand(group.title, #selector(setGroupBy(_:)), to: sortMenu)
+                groupItem.representedObject = group
+                groupItem.tag = index
+            }
             sort.submenu = sortMenu
-            addCommand(tr("Refresh", "새로 고침"), #selector(refresh(_:)), to: menu)
+
+            addCommand(tr("Refresh", "새로 고침", "刷新", "最新の情報に更新"), #selector(refresh(_:)), to: menu)
         }
         menu.addItem(.separator())
-        addCommand(tr("Show in Finder", "Finder에서 보기"), #selector(showInFinder(_:)), to: menu)
-        addCommand(tr("Open in Terminal", "터미널에서 열기"), #selector(openTerminalHere(_:)), to: menu)
+        addCommand(uiText("Show in Finder"), #selector(showInFinder(_:)), to: menu)
+        addCommand(uiText("Open in Terminal"), #selector(openTerminalHere(_:)), to: menu)
         if item != nil {
-            let services = addCommand(tr("Services", "서비스"), nil, to: menu)
+            let services = addCommand(tr("Services", "서비스", "服务", "サービス"), nil, to: menu)
             let submenu = NSMenu(title: services.title)
             submenu.delegate = self
             services.submenu = submenu
@@ -186,7 +206,6 @@ extension FileListViewController: NSMenuDelegate {
             if !failures.isEmpty { self.presentError(failures.map { "\($0.url.lastPathComponent): \($0.message)" }.joined(separator: "\n")) }
         }
     }
-
 
     @discardableResult
     private func addCommand(_ title: String, _ action: Selector?, to menu: NSMenu) -> NSMenuItem {
@@ -309,7 +328,7 @@ extension FileListViewController: NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu.title == tr("Services", "서비스"), let services = NSApp.servicesMenu, services !== menu else { return }
+        guard menu.title == tr("Services", "서비스", "服务", "サービス"), let services = NSApp.servicesMenu, services !== menu else { return }
         services.update()
         menu.removeAllItems()
         for item in services.items {

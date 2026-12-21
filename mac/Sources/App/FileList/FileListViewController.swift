@@ -6,6 +6,13 @@ import Quartz
 /// the host owns navigation and receives activation, selection, load, and failure callbacks.
 final class FileListViewController: NSViewController {
     enum LoadState: Equatable { case idle, loading, loaded, failed(String) }
+
+    private struct SavedColumnLayout {
+        let order: [String]
+        let hidden: [String: Bool]
+        let widths: [String: CGFloat]
+    }
+
     weak var host: FileListHost?
     var paneNumber = 1 { didSet { updateAccessibility() } }
     private(set) var folder: URL?
@@ -14,6 +21,8 @@ final class FileListViewController: NSViewController {
     var filterText = "" { didSet { if filterText != oldValue { rebuildPresentation() } } }
     var isActive = false { didSet { refreshSelectionAppearance() } }
     private(set) var viewSettings = FolderViewSettings.default
+    private(set) var comparisonColumnsEnabled = false
+    var isGrouped: Bool { !isIconView && viewSettings.groupBy != .none }
     var visibleItemCount: Int { roots.count }
     var totalItemCount: Int { snapshots[folder ?? URL(fileURLWithPath: "/")]?.count ?? 0 }
     var selectionByteCount: Int64? {
@@ -24,6 +33,14 @@ final class FileListViewController: NSViewController {
             return overflow ? Int64.max : sum
         }
     }
+    var selectedArchiveURL: URL? {
+        guard selectedURLs.count == 1,
+              let item = selectedItems.first,
+              !item.isDirectory,
+              LocationURL.isLocal(item.url),
+              ArchiveExtractor.isSupportedArchive(item.url) else { return nil }
+        return item.url
+    }
     private(set) var folderFileBytes: Int64 = 0
     private(set) var ubiquitousDownloads: [URL: Bool] = [:]
     var selectedItems: [FileItem] { selectedURLs.compactMap { nodes[$0]?.item } }
@@ -33,10 +50,16 @@ final class FileListViewController: NSViewController {
     let collection = FileCollectionView()
     let scroll = NSScrollView()
     let iconScroll = NSScrollView()
+    private var storedHeaderView: FileListHeaderView?
+    private var savedUserColumns: SavedColumnLayout?
+    private var comparisonManualColumnWidth = false
+    private var isApplyingColumnMode = false
     private let message = NSTextField(wrappingLabelWithString: "")
-    private let privacy = NSButton(title: tr("Open Privacy & Security Settings", "개인정보 보호 및 보안 설정 열기"), target: nil, action: nil)
+    private let privacy = NSButton(title: tr("Open Privacy & Security Settings", "개인정보 보호 및 보안 설정 열기", "打开隐私与安全性设置", "プライバシーとセキュリティ設定を開く"), target: nil, action: nil)
     private let stateStack = FileListStateStackView()
     var roots: [FileNode] = []
+    var groupNodes: [FileGroupNode] = []
+    var collapsedGroupIDs = Set<String>()
     var nodes: [URL: FileNode] = [:]
     private var snapshots: [URL: [FileItem]] = [:]
     private var itemIdentities: [URL: String] = [:]
@@ -105,27 +128,42 @@ final class FileListViewController: NSViewController {
         outline.dataSource = self
         outline.allowsMultipleSelection = true
         outline.allowsEmptySelection = true
-        outline.usesAlternatingRowBackgroundColors = true
+        outline.usesAlternatingRowBackgroundColors = false
+        outline.backgroundColor = Palette.listBackground
         outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outline.autosaveTableColumns = true
         outline.autosaveName = "FileListColumns"
         outline.target = self
         outline.doubleAction = #selector(doubleClick(_:))
+
+        let header = FileListHeaderView(frame: NSRect(x: 0, y: 0, width: 640, height: 24))
+        header.owner = self
+        outline.headerView = header
+        storedHeaderView = header
+        outline.cornerView = FileListCornerView(frame: NSRect(x: 0, y: 0, width: 16, height: 24))
+
         for key in [SortKey.name, .modified, .size, .kind, .created, .added] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(key.rawValue))
             column.title = key.title
+            let headerCell = FileListHeaderCell(textCell: key.title)
+            headerCell.alignment = key == .size ? .right : .left
+            column.headerCell = headerCell
             column.width = key == .name ? 290 : (key == .size ? 90 : 155)
-            column.minWidth = key == .name ? 120 : 65
+            column.minWidth = key == .name ? 90 : 52
             column.isHidden = key == .created || key == .added
             column.sortDescriptorPrototype = NSSortDescriptor(key: key.rawValue, ascending: key == .name || key == .kind)
             outline.addTableColumn(column)
         }
         outline.outlineTableColumn = outline.tableColumns.first
         outline.headerView?.menu = makeColumnMenu()
+
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Palette.listBackground
+
         collection.owner = self
         collection.frame = view.bounds
         collection.autoresizingMask = [.width]
@@ -133,20 +171,28 @@ final class FileListViewController: NSViewController {
         collection.delegate = self
         collection.isSelectable = true
         collection.allowsMultipleSelection = true
-        collection.backgroundColors = [.controlBackgroundColor]
+        collection.backgroundColors = [Palette.listBackground]
         collection.collectionViewLayout = NSCollectionViewFlowLayout()
         collection.register(FileIconItem.self, forItemWithIdentifier: FileIconItem.identifier)
         iconScroll.documentView = collection
         iconScroll.hasVerticalScroller = true
         iconScroll.borderType = .noBorder
+        iconScroll.drawsBackground = true
+        iconScroll.backgroundColor = Palette.listBackground
+
         for s in [scroll, iconScroll] {
             // Automatic insets keep the first row clear of the outline's floating column header.
             s.automaticallyAdjustsContentInsets = true
             s.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(s)
-            NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo: view.leadingAnchor), s.trailingAnchor.constraint(equalTo: view.trailingAnchor), s.topAnchor.constraint(equalTo: view.topAnchor), s.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
+            NSLayoutConstraint.activate([
+                s.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                s.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                s.topAnchor.constraint(equalTo: view.topAnchor),
+                s.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            ])
         }
-        message.textColor = .secondaryLabelColor
+        message.textColor = Palette.muted
         message.alignment = .center
         message.maximumNumberOfLines = 5
         privacy.target = self
@@ -158,20 +204,45 @@ final class FileListViewController: NSViewController {
         stateStack.addArrangedSubview(privacy)
         stateStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stateStack)
-        NSLayoutConstraint.activate([stateStack.centerXAnchor.constraint(equalTo: view.centerXAnchor), stateStack.centerYAnchor.constraint(equalTo: view.centerYAnchor), stateStack.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48)])
-        view.registerForDraggedTypes([.fileURL])
-        outline.registerForDraggedTypes([.fileURL])
+        NSLayoutConstraint.activate([
+            stateStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stateStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stateStack.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48)
+        ])
+
+        let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .folderSplitterRemoteItems]
+        view.registerForDraggedTypes(dragTypes)
+        outline.registerForDraggedTypes(dragTypes)
         outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
         outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        collection.registerForDraggedTypes([.fileURL])
+        collection.registerForDraggedTypes(dragTypes)
         collection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
         collection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .settingsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(itemsProduced(_:)), name: .fileListItemsProduced, object: nil)
         NSApp.registerServicesMenuSendTypes([.fileURL, .URL, .string], returnTypes: [])
         updateAccessibility()
         updateAppearance()
         updateEmptyState()
+    }
+
+    /// Exact port of Windows `ShellViewHost.ComparisonWidths`: switches Details view to the
+    /// 3-column SFTP comparison layout (`Name`, `Size`, `Date modified`) and restores user columns on exit.
+    static func comparisonColumnWidths(totalWidth: CGFloat) -> (name: CGFloat, size: CGFloat, modified: CGFloat) {
+        let width = max(220, totalWidth - 4)
+        let size = min(max((width / 6).rounded(), 52), 80)
+        let modified = min(max((width - size - 142).rounded(), 128), 150)
+        let name = max(90, width - size - modified)
+        return (name, size, modified)
+    }
+
+    func setComparisonColumnsEnabled(_ enabled: Bool) {
+        guard enabled != comparisonColumnsEnabled else { return }
+        comparisonColumnsEnabled = enabled
+        comparisonManualColumnWidth = false
+        applyColumnConfiguration()
+        outline.needsDisplay = true
     }
 
     func show(_ folder: URL, selecting: [URL] = []) {
@@ -198,6 +269,8 @@ final class FileListViewController: NSViewController {
             filterText = ""
             expanded.removeAll()
             recursivelyExpanding.removeAll()
+            collapsedGroupIDs.removeAll()
+            comparisonManualColumnWidth = false
             viewSettings = AppServices.shared.viewMemory.viewSettings(for: folder) ?? SettingsStore.shared.settings.defaultView
             updateAppearance()
         }
@@ -290,6 +363,7 @@ final class FileListViewController: NSViewController {
                 if error is CancellationError { return }
                 self.loadState = .failed(FileListReader.failureMessage(error, folder: folder))
                 self.roots.removeAll()
+                self.groupNodes.removeAll()
                 self.nodes.removeAll()
                 self.snapshots.removeAll()
                 self.directoryLocations.removeAll()
@@ -400,10 +474,27 @@ final class FileListViewController: NSViewController {
             let oldRoots = self.roots
             self.nodes = nextNodes
             self.applyingSelection = true
-            self.reconcileRoots(old: oldRoots, next: nextRoots)
+            if self.isGrouped {
+                self.roots = nextRoots
+                self.groupNodes = FileListGrouper.group(
+                    nextRoots,
+                    by: self.viewSettings.groupBy,
+                    foldersFirst: foldersFirst,
+                    ascending: self.viewSettings.ascending
+                )
+                self.outline.reloadData()
+                for group in self.groupNodes where !self.collapsedGroupIDs.contains(group.id) {
+                    self.outline.expandItem(group)
+                }
+            } else {
+                self.groupNodes = []
+                self.reconcileRoots(old: oldRoots, next: nextRoots)
+            }
             self.collection.reloadData()
             for url in self.expanded { if let node = self.nodes[url] { self.outline.expandItem(node) } }
-            self.outline.reloadData()
+            if !self.isGrouped {
+                self.outline.reloadData()
+            }
             if resetScroll {
                 // Content insets (the floating column header) aren't settled on a fresh list,
                 // so scroll by row geometry instead of to a computed origin.
@@ -437,6 +528,7 @@ final class FileListViewController: NSViewController {
             }
         }
     }
+
     /// Run after the field-editor callback unwinds; a new edit keeps the pending work deferred.
     func finishDeferredInlineRenameRefresh(selecting renamed: URL? = nil) {
         if let renamed {
@@ -514,7 +606,9 @@ final class FileListViewController: NSViewController {
     private func recordSelectionChange(clearPendingSelection: Bool) {
         guard !applyingSelection else { return }
         if clearPendingSelection { pendingSelection = nil }
-        let chosen = isIconView ? collection.selectionIndexPaths.sorted().compactMap { roots.indices.contains($0.item) ? roots[$0.item].item.url : nil } : outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? FileNode)?.item.url }
+        let chosen = isIconView
+            ? collection.selectionIndexPaths.sorted().compactMap { roots.indices.contains($0.item) ? roots[$0.item].item.url : nil }
+            : outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? FileNode)?.item.url }
         var seen = Set<URL>()
         selectedURLs = chosen.filter { seen.insert($0).inserted }
         refreshSelectionAppearance()
@@ -527,24 +621,40 @@ final class FileListViewController: NSViewController {
 
     func focus() { loadViewIfNeeded(); view.window?.makeFirstResponder(isIconView ? collection : outline); activate() }
     func activate() { host?.fileListDidActivate(self); refreshSelectionAppearance() }
+
     func refreshSelectionAppearance() {
         outline.needsDisplay = true
-        outline.enumerateAvailableRowViews { rowView, row in
-            let emphasized = self.isActive && self.outline.window?.firstResponder === self.outline && self.outline.isRowSelected(row)
+        outline.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
             for cell in rowView.subviews.compactMap({ $0 as? NSTableCellView }) {
-                cell.textField?.textColor = emphasized ? .alternateSelectedControlTextColor : (cell is FileNameCell ? .labelColor : .secondaryLabelColor)
+                if let contentCell = cell as? FileContentCell {
+                    contentCell.applyTheme()
+                } else if let nameCell = cell as? FileNameCell {
+                    nameCell.textField?.textColor = Palette.text
+                } else if !(cell is FileGroupHeaderView) {
+                    cell.textField?.textColor = Palette.muted
+                }
             }
         }
         collection.visibleItems().forEach { ($0 as? FileIconItem)?.updateSelection() }
     }
+
     func styleCell(_ cell: NSTableCellView, for node: FileNode) {
-        let row = outline.row(forItem: node)
-        let emphasized = isActive && outline.window?.firstResponder === outline && row >= 0 && outline.isRowSelected(row)
-        cell.textField?.textColor = emphasized ? .alternateSelectedControlTextColor : (cell is FileNameCell ? .labelColor : .secondaryLabelColor)
+        if let contentCell = cell as? FileContentCell {
+            contentCell.applyTheme()
+        } else if cell is FileNameCell {
+            cell.textField?.textColor = Palette.text
+        } else {
+            cell.textField?.textColor = Palette.muted
+        }
     }
+
     func scrollSelectionToVisible() {
-        if isIconView, let path = collection.selectionIndexPaths.sorted().first { collection.scrollToItems(at: [path], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge]) }
-        else if outline.selectedRow >= 0 { outline.scrollRowToVisible(outline.selectedRow) }
+        if isIconView, let path = collection.selectionIndexPaths.sorted().first {
+            collection.scrollToItems(at: [path], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
+        } else if outline.selectedRow >= 0 {
+            outline.scrollRowToVisible(outline.selectedRow)
+        }
     }
 
     func applyViewSettings(_ settings: FolderViewSettings) {
@@ -553,14 +663,169 @@ final class FileListViewController: NSViewController {
         updateAppearance()
         rebuildPresentation()
     }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         let width = max(1, iconScroll.contentSize.width)
-        if collection.frame.width != width { collection.setFrameSize(NSSize(width: width, height: max(collection.frame.height, iconScroll.contentSize.height))) }
-        if let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout {
+        if collection.frame.width != width {
+            collection.setFrameSize(NSSize(width: width, height: max(collection.frame.height, iconScroll.contentSize.height)))
+        }
+        updateCollectionLayoutSize()
+        if !isIconView {
+            if viewSettings.viewMode == .compactList || viewSettings.viewMode == .content {
+                if let nameCol = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.name.rawValue)) {
+                    let targetWidth = max(120, scroll.contentSize.width - 4)
+                    if abs(nameCol.width - targetWidth) > 1 {
+                        isApplyingColumnMode = true
+                        nameCol.width = targetWidth
+                        isApplyingColumnMode = false
+                    }
+                }
+            } else if comparisonColumnsEnabled {
+                fitComparisonColumns()
+            }
+        }
+    }
+
+    func collectionItemSize(availableWidth: CGFloat) -> (iconEdge: CGFloat, itemSize: NSSize) {
+        let usable = max(120, availableWidth - 2 * Metrics.l)
+        switch viewSettings.viewMode {
+        case .extraLargeIcons:
+            let edge = min(256, max(128, usable - 24))
+            return (edge, NSSize(width: min(edge + 24, usable), height: edge + 52))
+        case .largeIcons:
+            let edge: CGFloat = 96
+            return (edge, NSSize(width: min(128, usable), height: 148))
+        case .mediumIcons:
+            let edge: CGFloat = 48
+            return (edge, NSSize(width: min(104, usable), height: 100))
+        case .smallIcons:
+            let edge: CGFloat = 32
+            return (edge, NSSize(width: min(210, usable), height: 40))
+        case .tiles:
+            let edge: CGFloat = 48
+            return (edge, NSSize(width: min(260, usable), height: 64))
+        default:
             let edge = CGFloat(viewSettings.iconSize)
-            let itemWidth = min(max(100, edge + 32), max(1, width - 2 * Metrics.l))
-            if layout.itemSize.width != itemWidth { layout.itemSize = NSSize(width: itemWidth, height: edge + 52) }
+            return (edge, NSSize(width: min(max(100, edge + 32), usable), height: edge + 52))
+        }
+    }
+
+    private func updateCollectionLayoutSize() {
+        guard let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        let (_, itemSize) = collectionItemSize(availableWidth: max(1, iconScroll.contentSize.width))
+        if layout.itemSize != itemSize {
+            layout.itemSize = itemSize
+        }
+    }
+
+    func rowHeight(for item: Any) -> CGFloat {
+        if item is FileGroupNode { return 28 }
+        let settings = SettingsStore.shared.settings
+        switch viewSettings.viewMode {
+        case .content:
+            return max(50, Metrics.rowHeight(settings.textSize, settings.rowDensity) * 2)
+        case .compactList:
+            return Metrics.rowHeight(settings.textSize, .compact)
+        default:
+            return Metrics.rowHeight(settings.textSize, settings.rowDensity)
+        }
+    }
+
+    private func captureUserColumns() {
+        var hidden: [String: Bool] = [:]
+        var widths: [String: CGFloat] = [:]
+        let order = outline.tableColumns.map(\.identifier.rawValue)
+        for col in outline.tableColumns {
+            hidden[col.identifier.rawValue] = col.isHidden
+            widths[col.identifier.rawValue] = col.width
+        }
+        savedUserColumns = SavedColumnLayout(order: order, hidden: hidden, widths: widths)
+    }
+
+    private func applyColumnConfiguration() {
+        guard isViewLoaded, !isApplyingColumnMode else { return }
+        isApplyingColumnMode = true
+        defer { isApplyingColumnMode = false }
+
+        let mode = viewSettings.viewMode
+        if mode == .compactList || mode == .content {
+            if savedUserColumns == nil { captureUserColumns() }
+            outline.autosaveTableColumns = false
+            outline.headerView = nil
+            let nameID = NSUserInterfaceItemIdentifier(SortKey.name.rawValue)
+            if let currentIndex = outline.tableColumns.firstIndex(where: { $0.identifier == nameID }), currentIndex != 0 {
+                outline.moveColumn(currentIndex, toColumn: 0)
+            }
+            let targetWidth = max(120, scroll.contentSize.width - 4)
+            for col in outline.tableColumns {
+                let isName = col.identifier == nameID
+                col.isHidden = !isName
+                if isName { col.width = targetWidth }
+            }
+            outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        } else if comparisonColumnsEnabled {
+            if savedUserColumns == nil { captureUserColumns() }
+            outline.autosaveTableColumns = false
+            if outline.headerView == nil { outline.headerView = storedHeaderView }
+            let desiredOrder = [SortKey.name.rawValue, SortKey.size.rawValue, SortKey.modified.rawValue]
+            for (targetIdx, key) in desiredOrder.enumerated() {
+                let id = NSUserInterfaceItemIdentifier(key)
+                if let currentIdx = outline.tableColumns.firstIndex(where: { $0.identifier == id }), currentIdx != targetIdx {
+                    outline.moveColumn(currentIdx, toColumn: targetIdx)
+                }
+            }
+            let visibleSet = Set(desiredOrder)
+            for col in outline.tableColumns {
+                col.isHidden = !visibleSet.contains(col.identifier.rawValue)
+            }
+            outline.columnAutoresizingStyle = .noColumnAutoresizing
+            fitComparisonColumnsLocked()
+        } else {
+            if outline.headerView == nil { outline.headerView = storedHeaderView }
+            if let saved = savedUserColumns {
+                savedUserColumns = nil
+                for (targetIdx, key) in saved.order.enumerated() {
+                    let id = NSUserInterfaceItemIdentifier(key)
+                    if let currentIdx = outline.tableColumns.firstIndex(where: { $0.identifier == id }), currentIdx != targetIdx {
+                        outline.moveColumn(currentIdx, toColumn: targetIdx)
+                    }
+                }
+                for col in outline.tableColumns {
+                    let key = col.identifier.rawValue
+                    if let isHidden = saved.hidden[key] { col.isHidden = isHidden }
+                    if let width = saved.widths[key] { col.width = width }
+                }
+            }
+            outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            outline.autosaveTableColumns = true
+        }
+    }
+
+    private func fitComparisonColumns() {
+        guard !isApplyingColumnMode else { return }
+        isApplyingColumnMode = true
+        defer { isApplyingColumnMode = false }
+        fitComparisonColumnsLocked()
+    }
+
+    private func fitComparisonColumnsLocked() {
+        guard comparisonColumnsEnabled, viewSettings.viewMode == .list, !comparisonManualColumnWidth else { return }
+        let widths = Self.comparisonColumnWidths(totalWidth: max(220, scroll.contentSize.width))
+        if let nameCol = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.name.rawValue)) {
+            nameCol.width = widths.name
+        }
+        if let sizeCol = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.size.rawValue)) {
+            sizeCol.width = widths.size
+        }
+        if let modCol = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.modified.rawValue)) {
+            modCol.width = widths.modified
+        }
+    }
+
+    func handleColumnDidResize() {
+        if !isApplyingColumnMode && comparisonColumnsEnabled {
+            comparisonManualColumnWidth = true
         }
     }
 
@@ -572,33 +837,57 @@ final class FileListViewController: NSViewController {
             return
         }
         let settings = SettingsStore.shared.settings
-        outline.rowHeight = Metrics.rowHeight(settings.textSize, settings.rowDensity)
+
+        // Theme surfaces
+        view.needsDisplay = true
+        scroll.backgroundColor = Palette.listBackground
+        iconScroll.backgroundColor = Palette.listBackground
+        outline.backgroundColor = Palette.listBackground
+        outline.gridColor = Palette.border
+        outline.gridStyleMask = (settings.showVerticalSeparators && viewSettings.viewMode == .list)
+            ? [.solidVerticalGridLineMask] : []
+        collection.backgroundColors = [Palette.listBackground]
+        message.textColor = Palette.muted
+        message.font = FileListTypography.list(settings.textSize)
+
+        applyColumnConfiguration()
+
+        outline.rowHeight = rowHeight(for: NSObject())
         let descriptor = NSSortDescriptor(key: viewSettings.sortKey.rawValue, ascending: viewSettings.ascending)
         if outline.sortDescriptors != [descriptor] { outline.sortDescriptors = [descriptor] }
         scroll.isHidden = isIconView
         iconScroll.isHidden = !isIconView
         if let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout {
-            let edge = CGFloat(viewSettings.iconSize)
-            layout.itemSize = NSSize(width: min(max(100, edge + 32), max(1, collection.frame.width - 2 * Metrics.l)), height: edge + 52)
-            layout.minimumInteritemSpacing = Metrics.s
-            layout.minimumLineSpacing = Metrics.m
+            let (_, itemSize) = collectionItemSize(availableWidth: max(1, iconScroll.contentSize.width))
+            layout.itemSize = itemSize
+            layout.minimumInteritemSpacing = viewSettings.viewMode == .smallIcons ? Metrics.xs : Metrics.s
+            layout.minimumLineSpacing = viewSettings.viewMode == .smallIcons ? Metrics.xs : Metrics.m
             layout.sectionInset = NSEdgeInsets(top: Metrics.l, left: Metrics.l, bottom: Metrics.l, right: Metrics.l)
         }
-        for column in outline.tableColumns { if let key = SortKey(rawValue: column.identifier.rawValue) { column.title = key.title } }
+        for column in outline.tableColumns {
+            if let key = SortKey(rawValue: column.identifier.rawValue) {
+                column.title = key.title
+                column.headerCell.stringValue = key.title
+            }
+        }
+        outline.headerView?.needsDisplay = true
+        outline.cornerView?.needsDisplay = true
         outline.needsDisplay = true
+        outline.reloadData()
         let selection = selectedURLs
         applyingSelection = true
         collection.reloadData()
         applyingSelection = false
         applySelection(selection)
+        refreshSelectionAppearance()
     }
 
     private func updateAccessibility() {
         guard isViewLoaded else { return }
         outline.setAccessibilityIdentifier(AccessibilityID.fileList(paneNumber))
         collection.setAccessibilityIdentifier(AccessibilityID.fileList(paneNumber))
-        outline.setAccessibilityLabel(tr("Files", "파일"))
-        collection.setAccessibilityLabel(tr("Files", "파일"))
+        outline.setAccessibilityLabel(tr("Files", "파일", "文件", "ファイル"))
+        collection.setAccessibilityLabel(tr("Files", "파일", "文件", "ファイル"))
     }
 
     private func updateEmptyState() {
@@ -614,7 +903,9 @@ final class FileListViewController: NSViewController {
             privacy.isHidden = !(reason.contains(tr("Privacy", "개인정보 보호")))
             stateStack.isHidden = false
         case .loaded where roots.isEmpty:
-            message.stringValue = filterText.isEmpty ? tr("This folder is empty", "폴더가 비어 있음") : tr("No matching items", "일치하는 항목 없음")
+            message.stringValue = filterText.isEmpty
+                ? uiText("This folder is empty.")
+                : tr("No matching items", "일치하는 항목 없음", "没有匹配的项目", "一致する項目はありません")
             stateStack.isHidden = false
         default: stateStack.isHidden = true
         }
@@ -646,7 +937,7 @@ final class FileListViewController: NSViewController {
     }
     func presentError(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = tr("The operation couldn’t be completed", "작업을 완료할 수 없습니다")
+        alert.messageText = tr("The operation couldn’t be completed", "작업을 완료할 수 없습니다", "无法完成操作", "操作を完了できませんでした")
         alert.informativeText = message
         if let window = view.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
@@ -776,6 +1067,19 @@ final class FileListViewController: NSViewController {
         if shouldExpand { expanded.insert(node.item.url); loadChildren(node) }
         else { expanded.remove(node.item.url); recursivelyExpanding.remove(node.item.url) }
         installWatcher()
+    }
+    func toggleGroup(_ group: FileGroupNode) {
+        if outline.isItemExpanded(group) {
+            collapsedGroupIDs.insert(group.id)
+            outline.collapseItem(group)
+        } else {
+            collapsedGroupIDs.remove(group.id)
+            outline.expandItem(group)
+        }
+        let row = outline.row(forItem: group)
+        if row >= 0 {
+            outline.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        }
     }
     func makeColumnMenu() -> NSMenu {
         let menu = NSMenu()
