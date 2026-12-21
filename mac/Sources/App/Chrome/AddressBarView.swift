@@ -59,7 +59,11 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     var url: URL? {
         didSet {
             refreshSourceBadge()
-            if !isEditing { loadBreadcrumbs() }
+            if isEditing && url != nil {
+                endEditing(refocusList: false)
+            } else if !isEditing {
+                loadBreadcrumbs()
+            }
         }
     }
     var search: PathSearching? { didSet { if isEditing { scheduleQuery(reset: true) } } }
@@ -312,9 +316,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         if panel?.isVisible == true { positionPanel() }
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { beginEditing() }
 
-    private func endEditing() {
+    private func endEditing(refocusList: Bool) {
         queryTask?.cancel()
         dismissPanel(animated: true)
         isEditing = false
@@ -326,7 +331,9 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             window?.makeFirstResponder(nil)
         }
         needsDisplay = true
-        delegate?.addressBarDidEndEditing(self)
+        if refocusList {
+            delegate?.addressBarDidEndEditing(self)
+        }
     }
 
     private var liveText: String { (field.currentEditor() as? NSTextView)?.string ?? field.stringValue }
@@ -337,7 +344,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        if isEditing { endEditing() }
+        if isEditing { endEditing(refocusList: false) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -368,7 +375,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             activateSelection(disposition: disposition)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            if panel?.isVisible == true { dismissPanel(animated: true) } else { endEditing() }
+            if panel?.isVisible == true { dismissPanel(animated: true) } else { endEditing(refocusList: true) }
             return true
         case #selector(NSResponder.insertTab(_:)):
             if PathText.looksLikePath(liveText) && !SftpPath.hasScheme(liveText) {
@@ -389,7 +396,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
                 guard let self else { return }
                 if event.window === self.panel { return }
                 if event.window === self.window, self.bounds.contains(self.convert(event.locationInWindow, from: nil)) { return }
-                self.endEditing()
+                self.endEditing(refocusList: false)
             }
             return event
         }
@@ -788,7 +795,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     }
 
     private func open(_ destination: URL, disposition: OpenDisposition) {
-        endEditing()
+        endEditing(refocusList: false)
         delegate?.addressBar(self, open: destination, disposition: disposition)
     }
 
@@ -1318,6 +1325,7 @@ private final class SourceBadgeView: NSView {
         needsDisplay = true
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1393,13 +1401,23 @@ private final class CrumbButton: NSView {
         tracking = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
-    override func mouseDown(with event: NSEvent) { pressed = true }
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        pressed = true
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let pt = convert(next.locationInWindow, from: nil)
+            hovered = bounds.contains(pt)
+            if next.type == .leftMouseUp {
+                let inside = bounds.contains(pt)
+                pressed = false
+                if inside { onPress?(next) }
+                return
+            }
+        }
         pressed = false
-        if inside { onPress?(event) }
     }
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 { onPress?(event) }

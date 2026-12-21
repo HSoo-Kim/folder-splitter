@@ -43,6 +43,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     private var statusHeight: NSLayoutConstraint?
     private var comparisonColumnsEnabled = false
     private var isSyncingSavedGroups = false
+    private var isApplyingTabNavigation = false
     private var transientStatus: String?
     private var transientStatusWork: DispatchWorkItem?
     private var availableBytes: [String: (bytes: Int64?, checkedAt: TimeInterval)] = [:]
@@ -842,7 +843,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
                 browser = existing
                 browser.view.isHidden = false
                 if existing.location != remote {
+                    isApplyingTabNavigation = true
                     existing.show(remote, selectName: selectName, remember: false)
+                    isApplyingTabNavigation = false
                 }
             } else {
                 browser = SftpBrowserViewController(location: remote, workspace: AppServices.shared?.sftp, host: self)
@@ -862,8 +865,8 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             browser.isActive = isActive
             addressBar.url = folder
             navigation.isRemote = true
-            navigation.canGoBack = tab.canGoBack || browser.canGoBack
-            navigation.canGoForward = tab.canGoForward || browser.canGoForward
+            navigation.canGoBack = tab.canGoBack
+            navigation.canGoForward = tab.canGoForward
             navigation.canGoUp = SftpPath.parent(remote.path) != remote.path
             refreshCommandBars()
             updateStatus()
@@ -1156,7 +1159,7 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
                 onViewMode: { [weak self] mode in self?.applyViewMode(mode) },
                 onToggleHidden: { SettingsStore.shared.update { $0.showHiddenFiles.toggle() } },
                 onToggleExtensions: { SettingsStore.shared.update { $0.showAllExtensions.toggle() } },
-                onToggleDetailsPane: { [weak self] in self?.commandBarDidToggleDetailsPane(self!.commandBar) },
+                onToggleDetailsPane: { [weak self] in self?.windowController?.toggleDetailsPane(nil) },
                 onToggleCommandBar: { SettingsStore.shared.update { $0.showCommandBar.toggle() } },
                 onDetailsAppearance: { sep, density, hl in
                     SettingsStore.shared.update {
@@ -1355,13 +1358,13 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     func sftpBrowserContentDidChange(_ browser: SftpBrowserViewController) {
         guard browser === currentSftpBrowser else { return }
         if let tab = selectedTab, tab.sftpLocation != browser.location {
-            tab.syncRemoteLocation(browser.location, recordHistory: false)
+            tab.syncRemoteLocation(browser.location, recordHistory: !isApplyingTabNavigation)
             syncLinkedSavedGroups()
         }
         addressBar.url = browser.url
         navigation.isRemote = true
-        navigation.canGoBack = (selectedTab?.canGoBack ?? false) || browser.canGoBack
-        navigation.canGoForward = (selectedTab?.canGoForward ?? false) || browser.canGoForward
+        navigation.canGoBack = selectedTab?.canGoBack ?? false
+        navigation.canGoForward = selectedTab?.canGoForward ?? false
         navigation.canGoUp = browser.canGoUp
         refreshTabs(animated: false)
         refreshCommandBars()
@@ -1477,6 +1480,10 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
 
     func commandBarDidCommitFilter(_ bar: CommandBarView) {
         currentList?.focus()
+    }
+
+    func commandBarDidToggleDetailsPane(_ bar: CommandBarView) {
+        windowController?.toggleDetailsPane(nil)
     }
 
     private func applySort(key: SortKey, ascending: Bool) {
@@ -1603,10 +1610,6 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     }
 
     @objc func goBack(_ sender: Any?) {
-        if let browser = currentSftpBrowser, browser.canGoBack {
-            browser.goBack()
-            return
-        }
         guard let tab = selectedTab, let previous = tab.folder, let target = tab.goBack() else { return }
         refreshTabs(animated: false)
         showSelectedTab(selecting: selectionReturning(to: target, from: previous))
@@ -1614,10 +1617,6 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     }
 
     @objc func goForward(_ sender: Any?) {
-        if let browser = currentSftpBrowser, browser.canGoForward {
-            browser.goForward()
-            return
-        }
         guard let tab = selectedTab, tab.goForward() != nil else { return }
         refreshTabs(animated: false)
         showSelectedTab()
@@ -1711,7 +1710,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
             activeBrowserCanTransfer: browser?.canTransfer ?? false,
             activeBrowserInTrash: browser?.inTrash ?? false,
             onOpenInNewTab: { [weak self] profile, rootPath in
-                guard let self, let url = LocationURL.sftpURL(alias: profile.alias, posixPath: rootPath) else { return }
+                guard let self,
+                      let url = LocationURL.sftpURL(alias: profile.alias, posixPath: rootPath)
+                        ?? LocationURL.sftpURL(alias: profile.alias, posixPath: "/") else { return }
                 self.addTab(folder: url, activate: true)
             },
             onSearchServer: { [weak self] alias in
@@ -1785,9 +1786,9 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(goBack(_:)):
-            return (selectedTab?.canGoBack ?? false) || (currentSftpBrowser?.canGoBack ?? false)
+            return selectedTab?.canGoBack ?? false
         case #selector(goForward(_:)):
-            return (selectedTab?.canGoForward ?? false) || (currentSftpBrowser?.canGoForward ?? false)
+            return selectedTab?.canGoForward ?? false
         case #selector(goToEnclosingFolder(_:)):
             if let browser = currentSftpBrowser { return browser.canGoUp }
             return currentFolder.map { $0.path != "/" } ?? false
@@ -1831,7 +1832,15 @@ final class PaneController: NSViewController, PaneCommands, FileListHost, SftpBr
     }
 
     private func selectionReturning(to target: URL, from previous: URL?) -> [URL] {
-        guard let previous, LocationURL.isLocal(target), LocationURL.isLocal(previous),
+        guard let previous else { return [] }
+        if let targetRemote = LocationURL.sftpPath(from: target),
+           let prevRemote = LocationURL.sftpPath(from: previous),
+           targetRemote.alias.caseInsensitiveCompare(prevRemote.alias) == .orderedSame,
+           prevRemote.path != targetRemote.path,
+           SftpPath.parent(prevRemote.path) == targetRemote.path {
+            return [previous]
+        }
+        guard LocationURL.isLocal(target), LocationURL.isLocal(previous),
               previous != target, PathText.isWithin(previous, target) else { return [] }
         return [childOf(target, toward: previous)]
     }
@@ -2268,6 +2277,7 @@ extension PaneController: AddressBarViewDelegate {
     }
 
     func addressBarDidEndEditing(_ bar: AddressBarView) {
+        guard isActive else { return }
         focusList()
     }
 

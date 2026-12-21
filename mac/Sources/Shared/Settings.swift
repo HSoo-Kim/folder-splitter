@@ -180,7 +180,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var pinToolbar = true
     var confirmCloseGroup = true
     var keepRunningInMenuBar = false
-    var autoInstallUpdates = false
+    var autoInstallUpdates = true
     var showServerDotfiles = false
     var deletedFavorites: [String] = []
     var sidebarWidth: Double = 220

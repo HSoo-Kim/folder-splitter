@@ -170,7 +170,7 @@ final class UpdateNoticeView: NSView {
         bulletsStack.spacing = 2
         bulletsStack.isHidden = true
 
-        later.title = uiText("Later")
+        later.title = tr("Later", "나중에", "稍后", "後で")
         later.bezelStyle = .push
         later.target = self
         later.action = #selector(laterPressed)
@@ -263,7 +263,7 @@ final class UpdateNoticeView: NSView {
         bulletsStack.isHidden = bullets.isEmpty
 
         let willAutoInstall = installable && SettingsStore.shared.settings.autoInstallUpdates
-        later.title = uiText("Later")
+        later.title = tr("Later", "나중에", "稍后", "後で")
         update.title = willAutoInstall ? uiText("Update") : tr("Download", "다운로드", "下载", "ダウンロード")
         update.toolTip = willAutoInstall
             ? tr("Download, verify and install, then reopen Folder Splitter",

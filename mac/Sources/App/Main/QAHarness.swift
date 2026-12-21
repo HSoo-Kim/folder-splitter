@@ -771,15 +771,24 @@ private final class QARunner {
         }
         for window in NSApp.windows where window.isVisible && (window.title.contains("notes") || window.title.contains("Budget")) { window.close() }
         await refocusMain()
-        // Compare with the other pane.
+        // Compare with the other pane (modeless tool window).
         let sheetBefore = front.window?.attachedSheet.map { String(describing: Swift.type(of: $0)) } ?? "none"
         let compareTarget = NSApp.target(forAction: #selector(PaneCommands.comparePanes(_:)), to: nil, from: nil)
         let targetName = compareTarget.map { String(describing: Swift.type(of: $0)) } ?? "nil"
         let folders = "\(front.activePane.currentFolder?.lastPathComponent ?? "nil")↔\(front.otherPane(of: front.activePane)?.currentFolder?.lastPathComponent ?? "nil")"
         perform(#selector(PaneCommands.comparePanes(_:)))
-        let compare = await waitFor(3) { self.front.window?.attachedSheet != nil }
+        let compare = await waitFor(3) {
+            self.window { $0.windowController is CompareSheetController } != nil || self.front.window?.attachedSheet != nil
+        }
         await settle(0.8)
-        if let sheetWindow = front.window?.attachedSheet { await shot("16-compare", window: sheetWindow); front.window?.endSheet(sheetWindow) }
+        if let compareWindow = window(where: { $0.windowController is CompareSheetController }) {
+            await shot("16-compare", window: compareWindow)
+            compareWindow.close()
+        } else if let sheetWindow = front.window?.attachedSheet {
+            await shot("16-compare", window: sheetWindow)
+            front.window?.endSheet(sheetWindow)
+        }
+        await refocusMain()
         record("Settings ⌘,, shortcut help ⌘?, Rename Items…, Get Info ⌘I, Compare", settingsWindow && help && sheet && info && compare,
                "settings=\(settingsWindow) help=\(help) bulkRename=\(sheet) (twoSelected=\(twoSelected)) info=\(info) compare=\(compare) [sheetBefore=\(sheetBefore) target=\(targetName) panes=\(folders)]")
     }

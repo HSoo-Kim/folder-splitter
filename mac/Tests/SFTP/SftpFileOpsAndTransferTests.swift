@@ -122,6 +122,17 @@ struct SftpFileOpsAndTransferTests {
         let lastBatch = await MainActor.run { workspace.lastTrashBatch(alias: "TestSrv", in: sandbox.remoteRootPath) }
         #expect(lastBatch == batch)
 
+        // listDirectory returns unfiltered sorted entries (preserving .foldersplitter-trash & dotfiles
+        // so SftpBrowserViewController detects hasTrash and toggles dotfiles instantaneously).
+        _ = try sandbox.writeRemoteFile(".dotfile", data: Data("dot".utf8))
+        let rawAfterTrash = try await workspace.listDirectory(alias: "TestSrv", path: sandbox.remoteRootPath)
+        #expect(rawAfterTrash.contains { $0.name == SftpFileOps.trashName })
+        #expect(rawAfterTrash.contains { $0.name == ".dotfile" })
+        let meta = try await workspace.listDirectoryWithMeta(alias: "TestSrv", path: sandbox.remoteRootPath)
+        #expect(meta.hasTrash && meta.hasDotfiles)
+        #expect(!meta.entries.contains { $0.name == SftpFileOps.trashName })
+        try FileManager.default.removeItem(atPath: sandbox.remotePath(".dotfile"))
+
         // Restore refuses on conflict (without overwriting the new doc.txt).
         _ = try sandbox.writeRemoteFile("doc.txt", data: Data("new-doc".utf8))
         await #expect(throws: SftpFileError(issue: .conflict, path: sandbox.remotePath("doc.txt"))) {

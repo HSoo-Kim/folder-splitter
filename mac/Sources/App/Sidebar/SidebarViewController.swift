@@ -62,7 +62,7 @@ private final class SidebarRowView: NSTableRowView {
 
     override func drawBackground(in dirtyRect: NSRect) {
         Palette.sidebar.setFill()
-        dirtyRect.fill()
+        bounds.intersection(dirtyRect).fill()
         if isHovered && !isSelected {
             let inset = bounds.insetBy(dx: 6, dy: 1)
             Palette.hover.setFill()
@@ -84,6 +84,31 @@ private final class SidebarOutline: NSOutlineView {
     }
 
     private var hoveredRow = -1
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let hitRow = row(at: pt)
+        if !NSApp.isActive, hitRow >= 0, !frameOfOutlineCell(atRow: hitRow).contains(pt), let window {
+            // AppKit swallows clicks on drag-enabled outlines when the app/window is inactive;
+            // track mouseUp locally so background clicks on Favorites & Quick Access work cleanly.
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+                let current = convert(next.locationInWindow, from: nil)
+                if next.type == .leftMouseDragged, hypot(current.x - pt.x, current.y - pt.y) >= 5 {
+                    return
+                }
+                if next.type == .leftMouseUp {
+                    if row(at: current) == hitRow {
+                        openRow?(hitRow, next.modifierFlags.contains(.command), next.modifierFlags.contains(.shift))
+                    }
+                    return
+                }
+            }
+            return
+        }
+        super.mouseDown(with: event)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

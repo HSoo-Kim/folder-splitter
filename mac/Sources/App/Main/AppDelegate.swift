@@ -170,7 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppCommands, NSMenuIte
                 SftpProfileSheetController.presentAndSave(editing: profile, workspace: workspace, in: window) { [weak self] saved in
                     guard let self, let front = self.frontController ?? self.windowControllers.first else { return }
                     let root = workspace.rootPath(for: saved.alias) ?? (saved.startPath == "." ? "/" : saved.startPath)
-                    if let url = LocationURL.sftpURL(alias: saved.alias, posixPath: root) {
+                    if let url = LocationURL.sftpURL(alias: saved.alias, posixPath: root)
+                        ?? LocationURL.sftpURL(alias: saved.alias, posixPath: "/") {
                         front.open(url, disposition: .newTab(activate: true), from: front.activePane)
                     }
                 }

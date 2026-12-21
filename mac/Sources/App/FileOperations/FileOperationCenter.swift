@@ -297,15 +297,53 @@ final class FileOperationCenter: FileOperating {
     func moveToTrash(_ items: [URL]) async -> FileOperationOutcome {
         backgroundOperations += 1
         defer { backgroundOperations -= 1 }
+        let remoteItems = items.compactMap { url -> (URL, SftpPath)? in
+            LocationURL.sftpPath(from: url).map { (url, $0) }
+        }
+        let localItems = items.filter(\.isFileURL)
+        var remoteFailures: [FileOperationFailure] = []
+
+        if !remoteItems.isEmpty {
+            if let sftp = AppServices.shared?.sftp {
+                let grouped = Dictionary(grouping: remoteItems) { "\($0.1.alias.lowercased())\0\(SftpPath.parent($0.1.path))" }
+                for (_, group) in grouped {
+                    guard let first = group.first?.1 else { continue }
+                    let dir = SftpPath.parent(first.path)
+                    do {
+                        let listing = try await sftp.listDirectory(alias: first.alias, path: dir)
+                        let map = Dictionary(uniqueKeysWithValues: listing.map { ($0.name, $0) })
+                        let entries = group.compactMap { map[SftpPath.leaf($0.1.path)] }
+                        if !entries.isEmpty {
+                            _ = try await sftp.moveToTrash(alias: first.alias, in: dir, entries: entries)
+                        }
+                    } catch {
+                        for (url, _) in group {
+                            remoteFailures.append(FileOperationFailure(url: url, message: error.localizedDescription))
+                        }
+                    }
+                }
+            } else {
+                for (url, _) in remoteItems {
+                    remoteFailures.append(FileOperationFailure(url: url, message: uiText("The server connection was closed.")))
+                }
+            }
+        }
+
+        if localItems.isEmpty {
+            if !remoteFailures.isEmpty { showFailures(remoteFailures) }
+            return FileOperationOutcome(failures: remoteFailures)
+        }
+
         let engine = self.engine
-        var result = await Task.detached { engine.trash(items) }.value
+        var result = await Task.detached { engine.trash(localItems) }.value
+        result.outcome.failures += remoteFailures
         if !result.trashUnavailable.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .critical
-            alert.messageText = tr("Delete immediately?", "즉시 삭제하겠습니까?")
-            alert.informativeText = tr("These items cannot be moved to the Trash. This can't be undone.\n", "이 항목을 휴지통으로 이동할 수 없습니다. 이 작업은 실행 취소할 수 없습니다.\n") + result.trashUnavailable.map(\.path).joined(separator: "\n")
-            alert.addButton(withTitle: tr("Cancel", "취소"))
-            let destructive = alert.addButton(withTitle: tr("Delete Immediately", "즉시 삭제"))
+            alert.messageText = tr("Delete immediately?", "즉시 삭제하겠습니까?", "立即删除？", "今すぐ削除しますか？")
+            alert.informativeText = tr("These items cannot be moved to the Trash. This can't be undone.\n", "이 항목을 휴지통으로 이동할 수 없습니다. 이 작업은 실행 취소할 수 없습니다.\n", "无法将这些项目移至废纸篓。此操作无法撤销。\n", "これらの項目をゴミ箱に移動できません。この操作は取り消せません。\n") + result.trashUnavailable.map(\.path).joined(separator: "\n")
+            alert.addButton(withTitle: uiText("Cancel"))
+            let destructive = alert.addButton(withTitle: tr("Delete Immediately", "즉시 삭제", "立即删除", "今すぐ削除"))
             destructive.hasDestructiveAction = true
             if await present(alert) == .alertSecondButtonReturn {
                 let unavailable = result.trashUnavailable
@@ -316,7 +354,7 @@ final class FileOperationCenter: FileOperating {
                 result.outcome.failures += failures
             } else { result.outcome.skipped += result.trashUnavailable }
         }
-        return finish(result, action: tr("Move to Trash", "휴지통으로 이동"))
+        return finish(result, action: tr("Move to Trash", "휴지통으로 이동", "移到废纸篓", "ゴミ箱に入れる"))
     }
     func rename(_ item: URL, to newName: String) throws -> URL {
         let engine = self.engine

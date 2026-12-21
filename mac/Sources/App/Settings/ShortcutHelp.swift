@@ -83,12 +83,12 @@ final class ShortcutHelpModel: ObservableObject {
         }
 
         // LAYOUT
-        add(.layout, "⌘1 / ⌘2 / ⌘3 / ⌘4", tr("Pane count", "영역 수", "窗格数量", "ペイン数"))
-        add(.layout, "⇧⌘3", tr("One left, two right", "왼쪽 하나, 오른쪽 둘", "左侧一个，右侧两个", "左に 1 つ、右に 2 つ"))
+        add(.layout, "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4", tr("Pane count", "영역 수", "窗格数量", "ペイン数"))
+        add(.layout, "⌥⌘3", tr("One left, two right", "왼쪽 하나, 오른쪽 둘", "左侧一个，右侧两个", "左に 1 つ、右に 2 つ"))
         add(.layout, "F6 / ⌥⌘]", tr("Next pane", "다음 영역", "下一个窗格", "次のペイン"))
         add(.layout, "⇧F6 / ⌥⌘[", tr("Previous pane", "이전 영역", "上一个窗格", "前のペイン"))
         add(.layout, "⌃1 / ⌃2 / ⌃3 / ⌃4", tr("Go to that pane", "해당 번호의 영역으로 이동", "切换到对应编号的窗格", "その番号のペインへ移動"))
-        add(.layout, "⇧⌘F11", tr("Hide / show and pin the global toolbar", "상단 도구 모음 숨기기 / 표시·고정", "隐藏 / 显示并固定全局工具栏", "共通ツールバーを隠す / 表示して固定"))
+        add(.layout, "⌃⇧F11", tr("Hide / show and pin the global toolbar", "상단 도구 모음 숨기기 / 표시·고정", "隐藏 / 显示并固定全局工具栏", "共通ツールバーを隠す / 表示して固定"))
         add(.layout, "⌃⌘S", tr("Show / hide quick access sidebar", "빠른 접근 사이드바 표시 / 숨기기", "显示 / 隐藏快速访问侧边栏", "クイックアクセス サイドバーの表示 / 非表示"))
         add(.layout, "⇧⌘E", tr("Show / hide folder tree", "폴더 트리 표시 / 숨기기", "显示 / 隐藏文件夹树", "フォルダーツリーの表示 / 非表示"))
         add(.layout, "⌘/", tr("Show / hide status bar", "상태 막대 표시 / 숨기기", "显示 / 隐藏状态栏", "ステータスバーの表示 / 非表示"))
@@ -266,28 +266,28 @@ struct ShortcutHelpView: View {
                 HStack(spacing: 6) {
                     ForEach(ShortcutSectionID.allCases) { section in
                         let isSelected = model.selectedSection == section
-                        Button {
-                            model.selectedSection = section
-                            query = ""
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                proxy.scrollTo(section, anchor: .top)
+                        let pillShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        Text(section.title)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? accentColor : textColor)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(
+                                isSelected ? selectedColor : surfaceColor,
+                                in: pillShape
+                            )
+                            .overlay(
+                                pillShape.strokeBorder(isSelected ? accentColor.opacity(0.45) : borderColor, lineWidth: 1)
+                            )
+                            .contentShape(pillShape)
+                            .onTapGesture {
+                                model.selectedSection = section
+                                query = ""
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    proxy.scrollTo(section, anchor: .top)
+                                }
                             }
-                        } label: {
-                            Text(section.title)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? accentColor : textColor)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(
-                                    isSelected ? selectedColor : surfaceColor,
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().stroke(isSelected ? accentColor.opacity(0.45) : borderColor, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                     }
                     Spacer()
                 }

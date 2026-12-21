@@ -533,7 +533,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
                 guard ok else { return }
             }
             let root = workspace.rootPath(for: profile.alias) ?? (profile.startPath == "." ? "/" : profile.startPath)
-            guard let url = LocationURL.sftpURL(alias: profile.alias, posixPath: root) else { return }
+            guard let url = LocationURL.sftpURL(alias: profile.alias, posixPath: root)
+                    ?? LocationURL.sftpURL(alias: profile.alias, posixPath: "/") else { return }
             self.open(url, disposition: disposition, from: self.activePane)
         }
     }
@@ -575,7 +576,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             activeBrowserCanTransfer: browser?.canTransfer ?? false,
             activeBrowserInTrash: browser?.inTrash ?? false,
             onOpenInNewTab: { [weak self] profile, rootPath in
-                guard let self, let url = LocationURL.sftpURL(alias: profile.alias, posixPath: rootPath) else { return }
+                guard let self,
+                      let url = LocationURL.sftpURL(alias: profile.alias, posixPath: rootPath)
+                        ?? LocationURL.sftpURL(alias: profile.alias, posixPath: "/") else { return }
                 self.activePane.addTab(folder: url, activate: true)
             },
             onSearchServer: { [weak self] alias in
@@ -947,8 +950,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WindowCo
             rightPaneNumber: other.number,
             in: window
         ) { [weak pane, weak other] leftItems, rightItems in
-            if !leftItems.isEmpty { pane?.currentList?.select(leftItems) }
-            if !rightItems.isEmpty { other?.currentList?.select(rightItems) }
+            if !leftItems.isEmpty {
+                pane?.currentList?.select(leftItems)
+                pane?.currentSftpBrowser?.select(urls: leftItems)
+            }
+            if !rightItems.isEmpty {
+                other?.currentList?.select(rightItems)
+                other?.currentSftpBrowser?.select(urls: rightItems)
+            }
         }
     }
 

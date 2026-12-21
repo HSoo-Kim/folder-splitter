@@ -957,7 +957,7 @@ final class SftpThemedView: NSView {
             if cornerRadius > 0 {
                 NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
             } else {
-                dirtyRect.fill()
+                bounds.intersection(dirtyRect).fill()
             }
         }
         if let borderColor, borderWidth > 0 {

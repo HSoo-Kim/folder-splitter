@@ -20,7 +20,11 @@ final class FileListBackgroundView: NSView {
         Palette.listBackground.setFill()
         bounds.intersection(dirtyRect).fill()
     }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        owner?.handleEffectiveAppearanceChange()
+        needsDisplay = true
+    }
     override func mouseDown(with event: NSEvent) {
         FileDragAccumulator.shared.clear()
         owner?.focus()
@@ -60,23 +64,43 @@ final class FileListBackgroundView: NSView {
 final class FileListHeaderView: NSTableHeaderView {
     weak var owner: FileListViewController?
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        clipsToBounds = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         Palette.listBackground.setFill()
-        dirtyRect.fill()
+        bounds.intersection(dirtyRect).fill()
         super.draw(dirtyRect)
         // Bottom hairline separating header from rows
         Palette.border.setFill()
-        NSRect(x: dirtyRect.minX, y: bounds.maxY - 1, width: dirtyRect.width, height: 1).fill()
+        NSRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).intersection(dirtyRect).fill()
     }
 }
 
 @MainActor
 final class FileListCornerView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        clipsToBounds = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         Palette.listBackground.setFill()
-        dirtyRect.fill()
+        bounds.intersection(dirtyRect).fill()
         Palette.border.setFill()
-        NSRect(x: dirtyRect.minX, y: bounds.maxY - 1, width: dirtyRect.width, height: 1).fill()
+        NSRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).intersection(dirtyRect).fill()
     }
 }
 

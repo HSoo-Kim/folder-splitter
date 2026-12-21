@@ -698,16 +698,23 @@ final class ChromeStripButton: NSView {
         tracking = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, let window else { return }
         pressed = true
-    }
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let pt = convert(next.locationInWindow, from: nil)
+            hovered = bounds.contains(pt)
+            if next.type == .leftMouseUp {
+                let inside = bounds.contains(pt)
+                pressed = false
+                if isEnabled && inside { onPress?() }
+                return
+            }
+        }
         pressed = false
-        if isEnabled && inside { onPress?() }
     }
     override func accessibilityPerformPress() -> Bool {
         guard isEnabled else { return false }
@@ -786,13 +793,23 @@ private final class ChromeExtractButton: NSView {
         tracking = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
-    override func mouseDown(with event: NSEvent) { guard isEnabled else { return }; pressed = true }
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let window else { return }
+        pressed = true
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let pt = convert(next.locationInWindow, from: nil)
+            hovered = bounds.contains(pt)
+            if next.type == .leftMouseUp {
+                let inside = bounds.contains(pt)
+                pressed = false
+                if isEnabled && inside { onPress?() }
+                return
+            }
+        }
         pressed = false
-        if isEnabled && inside { onPress?() }
     }
     override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; onPress?(); return true }
 

@@ -270,10 +270,15 @@ final class SftpWorkspace: SftpWorkspaceProviding {
     func listDirectory(alias: String, path: String) async throws -> [SftpEntry] {
         let site = try requireConnected(alias: alias)
         let normalized = try SftpPath.normalize(path)
-        let raw = try await site.list(path: normalized)
-        let (visible, _, _) = SftpFileOps.filterAndSort(raw, showDotfiles: showDotfiles)
+        var raw = try await site.list(path: normalized)
+        raw.sort { a, b in
+            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            let cmp = a.name.localizedStandardCompare(b.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return a.name < b.name
+        }
         catalog.checkFolder(site: site, path: normalized, changed: false)
-        return visible
+        return raw
     }
 
     /// Extended listing helper returning trash & dotfile presence metadata for UI chrome.

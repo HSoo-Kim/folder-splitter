@@ -596,25 +596,29 @@ private final class ChromeSplitButton: NSView {
         tracking = area
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { hoverZone = zone(at: convert(event.locationInWindow, from: nil)) }
     override func mouseMoved(with event: NSEvent) { hoverZone = zone(at: convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { hoverZone = .none; pressZone = .none }
 
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
-        pressZone = zone(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let upZone = zone(at: convert(event.locationInWindow, from: nil))
-        let started = pressZone
-        pressZone = .none
-        guard isEnabled, upZone == started else { return }
-        if started == .dropdown {
-            onDropDownPress?()
-        } else if started == .primary {
-            onPrimaryPress?()
+        guard isEnabled, let window else { return }
+        let started = zone(at: convert(event.locationInWindow, from: nil))
+        guard started != .none else { return }
+        pressZone = started
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let current = zone(at: convert(next.locationInWindow, from: nil))
+            hoverZone = current
+            if next.type == .leftMouseUp {
+                pressZone = .none
+                if isEnabled && current == started {
+                    if started == .dropdown { onDropDownPress?() }
+                    else if started == .primary { onPrimaryPress?() }
+                }
+                return
+            }
         }
+        pressZone = .none
     }
 
     override func accessibilityPerformPress() -> Bool {

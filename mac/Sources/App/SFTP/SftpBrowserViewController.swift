@@ -597,6 +597,25 @@ final class SftpBrowserViewController: NSViewController,
         }
     }
 
+    func select(urls: [URL]) {
+        guard viewState == .connected else { return }
+        let wantedNames = Set(urls.compactMap { url -> String? in
+            guard let remote = LocationURL.sftpPath(from: url),
+                  remote.alias.caseInsensitiveCompare(location.alias) == .orderedSame,
+                  SftpPath.parent(remote.path) == location.path else { return nil }
+            return SftpPath.leaf(remote.path)
+        })
+        guard !wantedNames.isEmpty else { return }
+        var indexes = IndexSet()
+        for (idx, entry) in visibleEntries.enumerated() where wantedNames.contains(entry.name) {
+            indexes.insert(idx)
+        }
+        guard !indexes.isEmpty else { return }
+        tableView.selectRowIndexes(indexes, byExtendingSelection: false)
+        if let first = indexes.first { tableView.scrollRowToVisible(first) }
+        notifySelectionChanged()
+    }
+
     // MARK: - Appearance & State Rendering
 
     func refreshAppearance() {

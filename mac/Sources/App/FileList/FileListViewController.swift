@@ -834,6 +834,10 @@ final class FileListViewController: NSViewController {
         }
     }
 
+    func handleEffectiveAppearanceChange() {
+        updateAppearance()
+    }
+
     private func updateAppearance(deferOutlineReload: Bool = false) {
         guard isViewLoaded else { return }
         guard renameURL == nil else {
