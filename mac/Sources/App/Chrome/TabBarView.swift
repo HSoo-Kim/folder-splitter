@@ -205,7 +205,10 @@ final class TabBarView: NSView, NSDraggingSource {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        add.onPress = { [weak self] in self?.delegate?.tabBarDidRequestNewTab(self!) }
+        add.onPress = { [weak self] in
+            guard let self else { return }
+            self.delegate?.tabBarDidRequestNewTab(self)
+        }
         overflow.onPress = { [weak self] in self?.showAllTabs() }
         undoClose.onPress = { [weak self] in
             guard let self else { return }
@@ -328,7 +331,10 @@ final class TabBarView: NSView, NSDraggingSource {
             } else {
                 chip = TabGroupChipView(group: enriched)
                 let gid = group.id
-                chip.onToggleCollapse = { [weak self] in self?.delegate?.tabBar(self!, didToggleGroupCollapse: gid) }
+                chip.onToggleCollapse = { [weak self] in
+                    guard let self else { return }
+                    self.delegate?.tabBar(self, didToggleGroupCollapse: gid)
+                }
                 chip.onShowMenu = { [weak self, weak chip] _ in
                     guard let self, let chip else { return }
                     self.presentGroupEditor(for: gid, anchoredTo: chip)
@@ -981,8 +987,11 @@ final class TabBarView: NSView, NSDraggingSource {
                 draggedPrimaryID = nil
                 draggedTabIDs = []
                 if didDrag, let finalInsertion, wasAllowed {
-                    let oldGroup = items.first(where: { $0.id == id })?.groupID
-                    if movingIDs.count > 1 || finalJoinGroup != oldGroup {
+                    let draggedItem = items.first(where: { $0.id == id })
+                    let oldGroup = draggedItem?.groupID
+                    let wasPinned = draggedItem?.isPinned == true
+                    let crossedPinBoundary = (wasPinned && finalInsertion > pinnedCount) || (!wasPinned && finalInsertion < pinnedCount)
+                    if movingIDs.count > 1 || finalJoinGroup != oldGroup || crossedPinBoundary {
                         delegate?.tabBar(self, didMove: movingIDs, to: finalInsertion, joinGroup: finalJoinGroup)
                     } else if let oldIdx = items.firstIndex(where: { $0.id == id }) {
                         let destination = finalInsertion > oldIdx ? finalInsertion - 1 : finalInsertion
@@ -1149,6 +1158,11 @@ final class TabBarView: NSView, NSDraggingSource {
         let insertion = dropInsertionIndex ?? items.count
         let allowed = dropAllowed && (delegate?.tabBar(self, validateNewTabDrop: urls, at: insertion, joinGroup: dropJoinGroupID) ?? false)
         dropAllowed = allowed
+        if !allowed {
+            cancelDwellTimers()
+            dropJoinGroupID = nil
+            applyGroupJoinFeedback(groupID: nil, incomingCount: 0)
+        }
         refreshFeedbackOverlay()
         return allowed ? .link : []
     }
@@ -1226,7 +1240,7 @@ final class TabBarView: NSView, NSDraggingSource {
         var dwellCandidate: UUID?
         var collapsedCandidate = false
 
-        for entry in visibleEntries {
+        entryLoop: for entry in visibleEntries {
             switch entry {
             case .chip(let gid):
                 guard let chip = chips[gid], !chip.isHidden, let group = groupMap[gid] else { continue }
@@ -1236,33 +1250,33 @@ final class TabBarView: NSView, NSDraggingSource {
                     insertion = lastIdx + 1
                     dwellCandidate = gid
                     collapsedCandidate = true
-                    break
+                    break entryLoop
                 }
                 if point.x < chip.frame.midX {
                     joinGroup = nil
                     insertion = firstIdx
-                    break
+                    break entryLoop
                 }
                 insertion = group.isCollapsed ? (lastIdx + 1) : firstIdx
                 joinGroup = group.isCollapsed ? nil : gid
-                if point.x <= chip.frame.maxX { break }
+                if point.x <= chip.frame.maxX { break entryLoop }
 
             case .tab(let id):
                 guard let cell = cells[id], !cell.isHidden,
                       let index = items.firstIndex(where: { $0.id == id }) else { continue }
                 if point.x < cell.frame.midX {
                     insertion = index
-                    break
+                    break entryLoop
                 }
                 joinGroup = nil
                 insertion = index + 1
-                if point.x <= cell.frame.maxX { break }
+                if point.x <= cell.frame.maxX { break entryLoop }
             }
-            if collapsedCandidate { break }
         }
 
         // Check trailing half / gap right after the last member of an expanded group.
         if !collapsedCandidate && insertion > 0 && insertion <= items.count,
+           !items[insertion - 1].isPinned,
            let endGID = items[insertion - 1].groupID,
            let endGroup = groupMap[endGID], !endGroup.isCollapsed,
            (insertion == items.count || items[insertion].groupID != endGID),
@@ -1377,7 +1391,7 @@ final class TabBarView: NSView, NSDraggingSource {
         let dwellInterval = Self.groupJoinDwellMilliseconds / 1000.0
         let joinTimer = Timer(timeInterval: dwellInterval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let gid = self.dwellGroupID else { return }
+                guard let self, self.dropAllowed, let gid = self.dwellGroupID else { return }
                 self.dwellProgressTimer?.invalidate()
                 self.dwellProgressTimer = nil
                 self.dwellArmed = true
@@ -1391,7 +1405,7 @@ final class TabBarView: NSView, NSDraggingSource {
 
         let progressTimer = Timer(timeInterval: 0.025, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.dwellGroupID != nil, !self.dwellArmed else {
+                guard let self, self.dropAllowed, self.dwellGroupID != nil, !self.dwellArmed else {
                     self?.dwellProgressTimer?.invalidate()
                     self?.dwellProgressTimer = nil
                     return

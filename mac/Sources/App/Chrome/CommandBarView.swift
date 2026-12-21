@@ -289,12 +289,42 @@ final class CommandBarView: NSView {
 
         // Measure left buttons.
         let fileButtons: [(ChromeStripButton, () -> NSMenuItem)] = [
-            (newFolderButton, { [weak self] in self?.makeOverflowItem(uiText("New folder"), enabled: self?.newFolderButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestNewFolder(self!) } ?? NSMenuItem() }),
-            (cutButton, { [weak self] in self?.makeOverflowItem(uiText("Cut"), enabled: self?.cutButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestCut(self!) } ?? NSMenuItem() }),
-            (copyButton, { [weak self] in self?.makeOverflowItem(uiText("Copy"), enabled: self?.copyButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestCopy(self!) } ?? NSMenuItem() }),
-            (pasteButton, { [weak self] in self?.makeOverflowItem(uiText("Paste"), enabled: self?.pasteButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestPaste(self!) } ?? NSMenuItem() }),
-            (renameButton, { [weak self] in self?.makeOverflowItem(uiText("Rename"), enabled: self?.renameButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestRename(self!) } ?? NSMenuItem() }),
-            (deleteButton, { [weak self] in self?.makeOverflowItem(uiText("Delete"), enabled: self?.deleteButton.isEnabled ?? false) { self?.delegate?.commandBarDidRequestDelete(self!) } ?? NSMenuItem() })
+            (newFolderButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("New folder"), enabled: self.newFolderButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestNewFolder(self)
+                }
+            }),
+            (cutButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("Cut"), enabled: self.cutButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestCut(self)
+                }
+            }),
+            (copyButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("Copy"), enabled: self.copyButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestCopy(self)
+                }
+            }),
+            (pasteButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("Paste"), enabled: self.pasteButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestPaste(self)
+                }
+            }),
+            (renameButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("Rename"), enabled: self.renameButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestRename(self)
+                }
+            }),
+            (deleteButton, { [weak self] in
+                guard let self else { return NSMenuItem() }
+                return self.makeOverflowItem(uiText("Delete"), enabled: self.deleteButton.isEnabled) { [weak self] in
+                    guard let self else { return }; self.delegate?.commandBarDidRequestDelete(self)
+                }
+            })
         ]
 
         // Reserve Compare + minimum filter trigger on the right.

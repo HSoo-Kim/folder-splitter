@@ -539,7 +539,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
             return
         }
         if localSearch == nil && !hasIndexedSftp {
-            present([], message: tr("Search is unavailable. Type a folder path.", "검색을 사용할 수 없습니다. 폴더 경로를 입력하십시오."), footer: nil)
+            present([], message: tr("Search is unavailable. Type a folder path.",
+                                    "검색을 사용할 수 없습니다. 폴더 경로를 입력하십시오.",
+                                    "搜索不可用。请输入文件夹路径。",
+                                    "検索は利用できません。フォルダーパスを入力してください。"), footer: nil)
             return
         }
 
@@ -606,7 +609,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         case .loading:
             return uiText("Building search index...")
         case .disabled:
-            return tr("Search is disabled. Type a folder path.", "검색이 꺼져 있습니다. 폴더 경로를 입력하십시오.")
+            return tr("Search is disabled. Type a folder path.",
+                      "검색이 꺼져 있습니다. 폴더 경로를 입력하십시오.",
+                      "搜索已禁用。请输入文件夹路径。",
+                      "検索は無効になっています。フォルダーパスを入力してください。")
         case .failed(let message):
             return uiText("Search failed: {0}", message)
         case .ready:
@@ -1143,7 +1149,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
                     self?.openCrumb(crumb.url, event: event)
                 }
                 button.onDrop = { [weak self] urls, op in
-                    self?.delegate?.addressBar(self!, acceptFiles: urls, into: crumb.url, operation: op) ?? false
+                    guard let self else { return false }
+                    return self.delegate?.addressBar(self, acceptFiles: urls, into: crumb.url, operation: op) ?? false
                 }
                 button.frame = NSRect(x: x, y: 2, width: segW, height: bounds.height - 4)
                 addSubview(button)
@@ -1169,7 +1176,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
                     self?.openCrumb(crumb.url, event: event)
                 }
                 button.onDrop = { [weak self] urls, op in
-                    self?.delegate?.addressBar(self!, acceptFiles: urls, into: crumb.url, operation: op) ?? false
+                    guard let self else { return false }
+                    return self.delegate?.addressBar(self, acceptFiles: urls, into: crumb.url, operation: op) ?? false
                 }
                 button.frame = NSRect(x: x, y: 2, width: segW, height: bounds.height - 4)
                 addSubview(button)
@@ -1177,7 +1185,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
 
                 let arrow = CrumbButton()
                 arrow.symbolName = "chevron.right"
-                arrow.setAccessibilityLabel(tr("Subfolders of \(crumb.title)", "\(crumb.title)의 하위 폴더"))
+                arrow.setAccessibilityLabel(tr("Subfolders of \(crumb.title)",
+                                               "\(crumb.title)의 하위 폴더",
+                                               "\(crumb.title) 的子文件夹",
+                                               "\(crumb.title) のサブフォルダー"))
                 arrow.onPress = { [weak self, weak arrow] _ in
                     guard let self, let arrow else { return }
                     self.showChildren(crumb.url, sender: arrow)

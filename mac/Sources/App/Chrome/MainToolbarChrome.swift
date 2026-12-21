@@ -758,7 +758,9 @@ final class MainToolbarView: NSView {
             RunSpec(buttons: [
                 (workspacesButton, workspacesButton.preferredWidth(minWidth: 78), { [weak self] in
                     let item = NSMenuItem(title: uiText("Workspaces"), action: nil, keyEquivalent: "")
-                    item.submenu = self?.delegate?.mainToolbarWorkspacesMenu(self!)
+                    if let self {
+                        item.submenu = self.delegate?.mainToolbarWorkspacesMenu(self)
+                    }
                     return item
                 })
             ])

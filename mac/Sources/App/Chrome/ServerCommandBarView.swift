@@ -502,7 +502,7 @@ final class ServerCommandBarView: NSView {
             addItem(key, enabled: true, action: .includeFolderInSearch)
         }
         if !state.inTrash {
-            addItem("Show hidden server items", keyEquivalent: ".", modifiers: [.command, .shift],
+            addItem("Show hidden server items", keyEquivalent: ".", modifiers: [.control, .shift],
                     enabled: true, checked: state.showDotfiles, action: .toggleDotfiles)
         }
         addItem("Refresh", enabled: true, action: .refresh)
