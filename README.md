@@ -1,20 +1,44 @@
-# <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/app-64.png" width="32" height="32" align="absmiddle" alt=""> Folder Splitter
+<div align="center">
+  <a href="#download">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-en-dark.webp">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-en-light.webp" alt="Folder Splitter: four folders in one window, with separate tabs for projects, documents, photos and archives">
+    </picture>
+  </a>
+  <p><strong>Folder Splitter</strong> is an open-source file manager for Windows and macOS.<br>Compare up to four folders side by side, copy files between panes and save your layout for next time.</p>
+  <p>
+    <a href="#download"><strong>Download</strong></a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md">Windows guide</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac guide</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/issues">Report an issue</a><br>
+    <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a>
+  </p>
+  <p>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases/latest"><img alt="Latest Windows release" src="https://img.shields.io/github/v/release/HSoo-Kim/folder-splitter?style=flat-square&amp;logo=github&amp;color=0969da"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/HSoo-Kim/folder-splitter/total?style=flat-square&amp;color=07837e"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HSoo-Kim/folder-splitter?style=flat-square&amp;color=b8790c"></a>
+    <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
+  </p>
+</div>
 
-**English** · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [Windows guide](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md)
+## Features
 
-View **up to four folders** side by side, each with its own tabs. Type part of a name or path in the address bar to find a file or folder.
+- **Keep both folders in sight.** Drag the divider to give one pane more room. Switch back to a single pane without closing the other tabs.
+- **Save a workspace.** Reopen a project with its folders, tabs and layout in place.
+- **Find files by name or path.** Type `Invoices/May` in the address bar or filter just the folder you're viewing. [Windows search benchmark](#search-speed)
+- **Preview before opening.** Check a photo or PDF without leaving the folder.
+- **Work with SFTP on Windows.** Open a server beside a local folder, drag files between them and edit remote documents in local apps.
 
-> **3.00 ms for path searches** in our [Windows benchmark](#search-speed) — about one tenth of the 30.76 ms median via Everything IPC.
+**[New in Windows 0.10.1](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · Search multiple server folders without changing the start folder. The index updates automatically when other apps change files. Reconnecting picks up changes made while offline.
+
+<a id="download"></a>
+
+## Download and install
 
 | Download | Requirements | First launch |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 or Windows 10 version 2004 or later, x64 | Extract the ZIP and run `FolderSplitter.exe`. The .NET runtime is included. |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 or later, Apple silicon or Intel | Unzip and move the app to Applications. [Mac guide](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-en-v0.9.0-dark.png">
-  <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-en-v0.9.0-light.png" alt="Folder Splitter 0.9.0 with four panes, a Work tab group and a Travel tab group">
-</picture>
 
 ## Get started on Windows
 
@@ -28,19 +52,32 @@ By default, the app starts when you sign in to Windows and stays in the notifica
 
 ## Find a file
 
-Press `Ctrl+L` to search the names and paths indexed on local drives. Use `Ctrl+F` to filter just the current folder.
+Press `Ctrl+L` to search local drives and connected servers with indexing enabled. Use `Ctrl+F` to filter just the current folder.
 
 | Type in the address bar | What matches |
 | --- | --- |
 | `2026 budget` | Both fragments in any order, as in `Budget 2026.csv` |
 | `"meeting notes"` | The phrase with its space, as in `Meeting notes.txt` |
 | `Invoices/May` | Names starting with `May` inside an `Invoices` folder |
+| `Lab:train.py` | Files matching `train.py` on the server named `Lab` |
 
 Move one row with `↑` or `↓`, or one screen with `Page Up` or `Page Down`. Select a file and press `Enter` to open its folder with the file selected. Press `Alt+P` to preview a photo or PDF.
 
-<a name="search-speed"></a>
+<details>
+<summary><strong>How do I include another server folder?</strong></summary>
+
+Connect with `Ctrl+K`. Right-click empty space in a server folder and choose **Include current folder in search**. To select several locations, enter one absolute path per line under **Search folders** in server settings. Leave it blank to search the start folder. Folders without live notifications are checked in rotation.
+
+</details>
+
+<a id="search-speed"></a>
 
 ## Search speed on Windows
+
+For path queries, the median was **3.00 ms** in Folder Splitter and **30.76 ms** via Everything IPC. For name-only queries, Everything was slightly faster.
+
+<details>
+<summary><strong>Benchmark results and methodology</strong></summary>
 
 We ran 30 queries against the same 2,418,216 files and folders on one Windows x64 PC. The table shows median response times for up to 51 results across 900 paired requests.
 
@@ -52,8 +89,10 @@ We ran 30 queries against the same 2,418,216 files and folders on one Windows x6
 
 Folder Splitter ranked results in the app. Everything searched an EFU file list and returned results by name over IPC. These times exclude indexing and screen rendering. [Test method and additional results](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#performance)
 
-## What's new in Windows 0.10.1
+</details>
 
-Search multiple SFTP folders such as `/data` without changing where the server opens. Right-click empty space in a server folder and choose **Include current folder in search**. The index updates automatically when other programs create, rename, move or delete files. Reconnecting picks up changes made while offline.
+## Development and support
 
-[Shortcuts](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#shortcuts) · [Settings and backups](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#settings) · [Build from source](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#build) · [Release notes (Korean)](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1) · [MIT license](LICENSE)
+[Build for Windows](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#build) · [Build for macOS](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) · [Shortcuts](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#shortcuts) · [Settings and backups](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.md#settings)
+
+When [reporting an issue](https://github.com/HSoo-Kim/folder-splitter/issues), include your OS, app version and steps to reproduce it. Folder Splitter is available under the [MIT license](LICENSE).

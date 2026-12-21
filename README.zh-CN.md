@@ -1,20 +1,44 @@
-# <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/app-64.png" width="32" height="32" align="absmiddle" alt=""> Folder Splitter
+<div align="center">
+  <a href="#download">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-zh-CN-dark.webp">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-zh-CN-light.webp" alt="Folder Splitter 的四个窗格分别打开项目、文档、照片和归档文件夹，各有独立的标签页">
+    </picture>
+  </a>
+  <p><strong>Folder Splitter</strong> 是一款适用于 Windows 和 macOS 的开源文件管理器。<br>在同一窗口并排比较最多四个文件夹，跨窗格复制文件，保存常用布局和标签页。</p>
+  <p>
+    <a href="#download"><strong>下载</strong></a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md">Windows 使用指南</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac 使用指南（英文）</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/issues">反馈问题</a><br>
+    <a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <strong>简体中文</strong>
+  </p>
+  <p>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases/latest"><img alt="最新 Windows 版本" src="https://img.shields.io/github/v/release/HSoo-Kim/folder-splitter?style=flat-square&amp;logo=github&amp;color=0969da"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases"><img alt="累计下载次数" src="https://img.shields.io/github/downloads/HSoo-Kim/folder-splitter/total?style=flat-square&amp;color=07837e"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/stargazers"><img alt="GitHub 星标" src="https://img.shields.io/github/stars/HSoo-Kim/folder-splitter?style=flat-square&amp;color=b8790c"></a>
+    <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
+  </p>
+</div>
 
-[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · **简体中文** · [Windows 使用指南](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md)
+## 主要功能
 
-在一个窗口中并排查看**最多四个文件夹**，每个窗格都有独立的标签页。在地址栏输入部分名称或路径，就能查找文件和文件夹。
+- **并排浏览文件夹。** 拖动分隔线调整窗格大小。切回单窗格时，其他窗格的标签页仍会保留。
+- **保存工作区。** 一次重新打开项目所需的文件夹、标签页和布局。
+- **按名称或路径查找。** 在地址栏输入 `发票/5月`，也可以只筛选当前文件夹。[Windows 搜索速度对比](#search-speed)
+- **预览照片和 PDF。** 无需离开当前文件夹就能查看文件内容。
+- **在 Windows 上使用 SFTP。** 在本地和服务器窗格之间拖放文件，用本地应用编辑远程文档。
 
-> 在这次 [Windows 对比测试](#search-speed)中，**路径搜索的响应时间中位数为 3.00 毫秒**，约为通过 Everything IPC 测得的 30.76 毫秒的**十分之一**。
+**[Windows 0.10.1 的新功能](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 无需更改起始文件夹即可同时搜索多个服务器文件夹。其他程序创建、重命名、移动或删除文件后，搜索索引会自动更新。断开连接期间的变化会在重新连接时同步。
+
+<a id="download"></a>
+
+## 下载与安装
 
 | 下载 | 系统要求 | 启动方法 |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 或 Windows 10 版本 2004 及以上，x64 | 解压后运行 `FolderSplitter.exe`。已包含 .NET 运行时。 |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 及以上，Apple 芯片或 Intel | 解压后将应用移到“应用程序”文件夹。[Mac 版指南（英文）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-zh-CN-v0.9.0-dark.png">
-  <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-zh-CN-v0.9.0-light.png" alt="Folder Splitter 0.9.0 的四个窗格，包含工作和旅行标签组、文档和归档">
-</picture>
 
 ## Windows 快速上手
 
@@ -28,19 +52,32 @@
 
 ## 查找文件
 
-按 `Ctrl+L` 定位到地址栏，按名称或路径搜索已编入索引的本地文件和文件夹。按 `Ctrl+F` 只筛选当前文件夹。
+按 `Ctrl+L` 在地址栏搜索本地驱动器和已启用搜索的已连接服务器。按 `Ctrl+F` 只筛选当前文件夹。
 
 | 在地址栏输入 | 匹配的项目 |
 | --- | --- |
 | `2026 预算` | 名称中同时包含这两个词，顺序不限，例如 `预算 2026.csv` |
 | `"预算 2026"` | 名称中包含连续的 `预算 2026`，包括中间的空格 |
 | `发票/5月` | `发票` 文件夹中名称以 `5月` 开头的项目 |
+| `Lab:train.py` | 只在别名为 `Lab` 的服务器上搜索 `train.py` |
 
 按 `↑` 或 `↓` 逐行移动，按 `Page Up` 或 `Page Down` 翻页。选中文件后按 `Enter`，应用会打开所在文件夹并选中该文件。按 `Alt+P` 可以预览照片或 PDF。
 
-<a name="search-speed"></a>
+<details>
+<summary><strong>如何查找起始文件夹之外的服务器文件？</strong></summary>
+
+按 `Ctrl+K` 连接服务器，右键单击文件夹空白处，选择**将当前文件夹加入搜索范围**。要指定多个位置，在服务器设置的**搜索文件夹**中每行输入一个绝对路径，例如 `/data`。留空时搜索起始文件夹。不支持实时监控的文件夹会轮流检查。
+
+</details>
+
+<a id="search-speed"></a>
 
 ## Windows 搜索速度对比
+
+路径搜索的响应时间中位数为 Folder Splitter **3.00 毫秒**、Everything IPC **30.76 毫秒**。仅按名称搜索时，Everything 略快。
+
+<details>
+<summary><strong>各类搜索的结果与测试方法</strong></summary>
 
 在同一台 Windows x64 电脑上，使用相同的 2,418,216 个文件和文件夹，对 30 组查询各测试 30 次。下表为返回最多 51 项结果的耗时中位数。
 
@@ -52,8 +89,10 @@
 
 Folder Splitter 在应用内按相关性排序。Everything 搜索 EFU 文件列表，计时包括通过 IPC 将按名称排序的结果传回测试程序的时间。两者均不计建立索引和绘制界面的时间。 [测试方法与补充结果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#performance)
 
-## Windows 0.10.1 的变化
+</details>
 
-无需更改 SFTP 起始文件夹，即可同时搜索 `/data` 等多个文件夹。在服务器文件夹的空白处右键单击，选择**将当前文件夹加入搜索范围**。其他程序创建、重命名、移动或删除文件时，搜索索引会自动更新。断开连接期间的变化会在重新连接时同步。
+## 开发与支持
 
-[快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings) · [从源码构建](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [发行说明（韩文）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1) · [MIT 许可证](LICENSE)
+[构建 Windows 版](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#build) · [构建 macOS 版](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) · [快捷键](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#shortcuts) · [设置与备份](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.zh-CN.md#settings)
+
+[反馈问题](https://github.com/HSoo-Kim/folder-splitter/issues)时，请提供操作系统、应用版本和复现步骤。Folder Splitter 按 [MIT 许可证](LICENSE) 发布。

@@ -1,20 +1,44 @@
-# <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/app-64.png" width="32" height="32" align="absmiddle" alt=""> Folder Splitter
+<div align="center">
+  <a href="#download">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ja-dark.webp">
+      <img width="100%" src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/readme/folder-splitter-ja-light.webp" alt="Folder Splitter でプロジェクト、書類、写真、保管庫を別々のタブで開いた 4 ペイン表示">
+    </picture>
+  </a>
+  <p><strong>Folder Splitter</strong> は Windows と macOS 向けのオープンソースのファイルマネージャーです。<br>最大 4 つのフォルダーを並べてファイルを比較し、よく使う配置とタブを保存できます。</p>
+  <p>
+    <a href="#download"><strong>ダウンロード</strong></a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md">Windows 版ガイド</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md">Mac 版ガイド（英語）</a> ·
+    <a href="https://github.com/HSoo-Kim/folder-splitter/issues">不具合の報告</a><br>
+    <a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <strong>日本語</strong> · <a href="README.zh-CN.md">简体中文</a>
+  </p>
+  <p>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases/latest"><img alt="Windows 最新版" src="https://img.shields.io/github/v/release/HSoo-Kim/folder-splitter?style=flat-square&amp;logo=github&amp;color=0969da"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/releases"><img alt="累計ダウンロード数" src="https://img.shields.io/github/downloads/HSoo-Kim/folder-splitter/total?style=flat-square&amp;color=07837e"></a>
+    <a href="https://github.com/HSoo-Kim/folder-splitter/stargazers"><img alt="GitHub スター" src="https://img.shields.io/github/stars/HSoo-Kim/folder-splitter?style=flat-square&amp;color=b8790c"></a>
+    <a href="LICENSE"><img alt="MIT ライセンス" src="https://img.shields.io/badge/license-MIT-388641?style=flat-square"></a>
+  </p>
+</div>
 
-[English](README.md) · [한국어](README.ko.md) · **日本語** · [简体中文](README.zh-CN.md) · [Windows 版ガイド](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md)
+## 主な機能
 
-1 つのウィンドウに**最大 4 つのフォルダー**を並べ、ペインごとにタブを開けます。アドレスバーに名前やパスの一部を入力すると、ファイルやフォルダーを探せます。
+- **フォルダーを並べて表示。** 境界線をドラッグして幅を調整できます。1 ペインに戻しても他のタブは閉じません。
+- **作業セットを保存。** プロジェクトごとにフォルダーとタブの配置をまとめて開き直せます。
+- **名前やパスで検索。** アドレスバーに `請求書/5月` と入力して探すほか、表示中のフォルダーだけを絞り込めます。[Windows での検索速度の比較](#search-speed)
+- **写真や PDF をプレビュー。** フォルダーを離れずに内容を確認できます。
+- **Windows で SFTP に接続。** ローカルとサーバーの間でファイルをドラッグして転送し、サーバー上の文書を手元のアプリで編集できます。
 
-> [Windows での比較](#search-speed)で、**パス検索の応答時間の中央値は 3.00 ミリ秒**でした。Everything の IPC 経由での 30.76 ミリ秒の約 10 分の 1 です。
+**[Windows 版 0.10.1 の変更点](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1)** · 開始フォルダーを変えずに複数のサーバーフォルダーをまとめて検索できます。他のアプリでのファイルの追加、改名、移動、削除を自動で反映します。切断中の変更は再接続時に反映されます。
+
+<a id="download"></a>
+
+## ダウンロードとインストール
 
 | ダウンロード | 動作環境 | 起動方法 |
 | --- | --- | --- |
 | **[Windows 0.10.1 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.1/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
 | **[macOS (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.1.5/folder-splitter-mac.zip)** | macOS 15 以降、Apple シリコンまたは Intel | 展開したアプリを「アプリケーション」に移動します。[Mac 版ガイド（英語）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-ja-v0.9.0-dark.png">
-  <img src="https://raw.githubusercontent.com/HSoo-Kim/folder-splitter/main/docs/images/folder-splitter-ja-v0.9.0-light.png" alt="Folder Splitter 0.9.0 で仕事と旅行のタブグループ、書類、保管庫を開いた 4 ペイン表示">
-</picture>
 
 ## Windows で使ってみる
 
@@ -28,19 +52,32 @@
 
 ## ファイルを探す
 
-`Ctrl+L` でアドレスバーに移動し、ローカルドライブのインデックスから名前やパスを検索できます。現在のフォルダーだけを絞り込むには `Ctrl+F` を押します。
+`Ctrl+L` でアドレスバーに移動し、ローカルドライブと検索を有効にした接続中のサーバーを検索できます。現在のフォルダーだけを絞り込むには `Ctrl+F` を押します。
 
 | アドレスバーへの入力 | 一致する項目 |
 | --- | --- |
 | `2026 予算` | `予算 2026.csv` のように、両方の語を順不同で含む名前 |
 | `"予算 2026"` | 空白も含めて `予算 2026` が連続する名前 |
 | `請求書/5月` | `請求書` フォルダーの中で名前が `5月` から始まる項目 |
+| `Lab:train.py` | 別名が `Lab` のサーバーにある `train.py` |
 
 `↑` と `↓` で 1 行ずつ、`Page Up` と `Page Down` で 1 画面ずつ移動します。ファイルを選んで `Enter` を押すと、保存先のフォルダーが開き、そのファイルが選択されます。`Alt+P` で写真や PDF をプレビューできます。
 
-<a name="search-speed"></a>
+<details>
+<summary><strong>開始フォルダー以外のサーバーファイルを探すには？</strong></summary>
+
+`Ctrl+K` でサーバーに接続し、フォルダーの余白を右クリックして **現在のフォルダーを検索に追加** を選びます。複数の場所を指定する場合は、サーバー設定の **検索フォルダー** に絶対パスを 1 行ずつ入力します。空欄なら開始フォルダーを検索します。リアルタイムで監視できないフォルダーは順番に確認します。
+
+</details>
+
+<a id="search-speed"></a>
 
 ## Windows での検索速度の比較
+
+パス検索の応答時間の中央値は、Folder Splitter が **3.00 ミリ秒**、Everything IPC が **30.76 ミリ秒** でした。名前だけの検索では Everything がわずかに高速でした。
+
+<details>
+<summary><strong>検索の種類別の結果と測定方法</strong></summary>
 
 Windows x64 の PC 1 台で、同じ 2,418,216 件のファイルとフォルダーを対象に 30 種類の検索語を各 30 回試しました。表は最大 51 件の結果を取得するまでの時間の中央値です。
 
@@ -52,8 +89,10 @@ Windows x64 の PC 1 台で、同じ 2,418,216 件のファイルとフォルダ
 
 Folder Splitter はアプリ内で関連度順に並べます。Everything は EFU ファイルリストを検索し、名前順の結果を IPC で返す時間も含みます。インデックス作成と画面描画の時間は除いています。 [測定方法と追加の検証結果](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#performance)
 
-## Windows 版 0.10.1 の変更点
+</details>
 
-SFTP の開始フォルダーを変えずに、`/data` など複数のフォルダーをまとめて検索できます。サーバーフォルダーの余白を右クリックし、**現在のフォルダーを検索に追加** を選びます。他のアプリでファイルを追加、改名、移動、削除すると検索インデックスが自動的に更新されます。切断中の変更は再接続時に反映されます。
+## 開発とサポート
 
-[ショートカット](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#shortcuts) · [設定とバックアップ](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#settings) · [ビルド手順](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#build) · [リリースノート（韓国語）](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.1) · [MIT ライセンス](LICENSE)
+[Windows 版のビルド](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#build) · [macOS 版のビルド](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) · [ショートカット](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#shortcuts) · [設定とバックアップ](https://github.com/HSoo-Kim/folder-splitter/blob/main/docs/GUIDE.ja.md#settings)
+
+[不具合を報告する際](https://github.com/HSoo-Kim/folder-splitter/issues)は、OS、アプリのバージョン、再現手順をお知らせください。Folder Splitter は [MIT ライセンス](LICENSE) で配布しています。
