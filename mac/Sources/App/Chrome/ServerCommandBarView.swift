@@ -56,11 +56,13 @@ struct ServerCommandBarState: Equatable {
     var filterText: String = ""
     var canUndoClose: Bool = false
     var canRedoClose: Bool = false
+    var canCompare: Bool? = nil
 }
 
 @MainActor
 protocol ServerCommandBarViewDelegate: AnyObject {
     func serverCommandBar(_ bar: ServerCommandBarView, didTrigger action: ServerCommandAction)
+    func serverCommandBarDidRequestCompare(_ bar: ServerCommandBarView)
     func serverCommandBar(_ bar: ServerCommandBarView, didChangeFilter text: String)
     func serverCommandBarDidCommitFilter(_ bar: ServerCommandBarView)
     func serverCommandBarDidRequestUndoClose(_ bar: ServerCommandBarView)
@@ -69,6 +71,9 @@ protocol ServerCommandBarViewDelegate: AnyObject {
 
 extension ServerCommandBarViewDelegate {
     func serverCommandBar(_ bar: ServerCommandBarView, didTrigger action: ServerCommandAction) {}
+    func serverCommandBarDidRequestCompare(_ bar: ServerCommandBarView) {
+        NSApp.sendAction(#selector(PaneCommands.comparePanes(_:)), to: nil, from: bar)
+    }
     func serverCommandBar(_ bar: ServerCommandBarView, didChangeFilter text: String) {}
     func serverCommandBarDidCommitFilter(_ bar: ServerCommandBarView) {}
     func serverCommandBarDidRequestUndoClose(_ bar: ServerCommandBarView) {
@@ -99,11 +104,22 @@ final class ServerCommandBarView: NSView {
     }
 
     private(set) var state = ServerCommandBarState()
+    private var explicitCanCompare: Bool?
+    /// Enables or disables the Compare (`⇄`) button. Defaults to `state.isConnected && state.copyTargetPane > 0`
+    /// unless overridden explicitly via this property or `ServerCommandBarState.canCompare`.
+    var canCompare: Bool {
+        get { explicitCanCompare ?? (state.canCompare ?? (state.isConnected && state.copyTargetPane > 0)) }
+        set {
+            explicitCanCompare = newValue
+            compareButton.isEnabled = state.isConnected && newValue
+        }
+    }
 
     private let uploadButton = ChromeSplitButton()
     private let restoreButton = ChromeStripButton(symbol: "")
     private let downloadButton = ChromeSplitButton()
     private let actionsButton = ChromeStripButton(symbol: "ellipsis")
+    private let compareButton = ChromeStripButton(symbol: "arrow.left.arrow.right")
     private let filterBox = ChromeFilterField()
     private let filterTrigger = ChromeStripButton(symbol: "magnifyingglass")
     private let undoClose = CloseHistoryButtonView(clockwise: false)
@@ -111,7 +127,7 @@ final class ServerCommandBarView: NSView {
 
     private var leftRunRect: NSRect = .zero
     private var rightRunRect: NSRect = .zero
-    private var filterPopover: NSPopover?
+    private weak var activeFilterPopover: FilterPopoverController?
     private var settingsObserver: NSObjectProtocol?
 
     override var isFlipped: Bool { true }
@@ -119,7 +135,7 @@ final class ServerCommandBarView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        for view in [uploadButton, restoreButton, downloadButton, actionsButton, filterBox, filterTrigger, undoClose, redoClose] as [NSView] {
+        for view in [uploadButton, restoreButton, downloadButton, actionsButton, compareButton, filterBox, filterTrigger, undoClose, redoClose] as [NSView] {
             addSubview(view)
         }
 
@@ -142,6 +158,10 @@ final class ServerCommandBarView: NSView {
         downloadButton.onDropDownPress = { [weak self] in self?.showDownloadMenu() }
 
         actionsButton.onPress = { [weak self] in self?.showServerActionsMenu() }
+        compareButton.onPress = { [weak self] in
+            guard let self else { return }
+            self.delegate?.serverCommandBarDidRequestCompare(self)
+        }
         filterTrigger.onPress = { [weak self] in self?.presentFilterPopover() }
 
         filterBox.onChange = { [weak self] text in
@@ -204,6 +224,10 @@ final class ServerCommandBarView: NSView {
 
         downloadButton.isEnabled = connected && newState.hasTransferableSelection
         actionsButton.isEnabled = connected
+        if let stateCanCompare = newState.canCompare {
+            explicitCanCompare = stateCanCompare
+        }
+        compareButton.isEnabled = connected && canCompare
         filterBox.isEnabled = connected
         filterTrigger.isEnabled = connected
         undoClose.isEnabled = newState.canUndoClose
@@ -248,17 +272,20 @@ final class ServerCommandBarView: NSView {
             downloadButton.toolTip = "\(fullDownloadLabel) (⌃⌥C)\n\(state.copyTargetPath)"
         }
 
-        actionsButton.toolTip = uiText("Server file actions")
+        actionsButton.toolTip = MacShortcutText.adapt(uiText("Server file actions"))
         actionsButton.setAccessibilityLabel(uiText("Server file actions"))
 
-        filterTrigger.toolTip = uiText("Filter this folder (Ctrl+F)")
+        compareButton.toolTip = MacShortcutText.adapt(uiText("Compare with the other pane"))
+        compareButton.setAccessibilityLabel(uiText("Compare with the other pane"))
+
+        filterTrigger.toolTip = MacShortcutText.adapt(uiText("Filter this folder (Ctrl+F)"))
         filterTrigger.setAccessibilityLabel(uiText("Filter this folder"))
-        filterBox.toolTip = uiText("Filter this folder (Ctrl+F)")
+        filterBox.toolTip = MacShortcutText.adapt(uiText("Filter this folder (Ctrl+F)"))
         filterBox.updatePlaceholder(narrow: false, isRemote: true)
 
-        undoClose.toolTip = uiText("Undo tab close in this pane")
+        undoClose.toolTip = MacShortcutText.adapt(uiText("Undo tab close in this pane"))
         undoClose.setAccessibilityLabel(uiText("Undo tab close in this pane"))
-        redoClose.toolTip = uiText("Redo tab close in this pane")
+        redoClose.toolTip = MacShortcutText.adapt(uiText("Redo tab close in this pane"))
         redoClose.setAccessibilityLabel(uiText("Redo tab close in this pane"))
     }
 
@@ -310,8 +337,9 @@ final class ServerCommandBarView: NSView {
         }
 
         let actionsW: CGFloat = 26
+        let compareW: CGFloat = 26
         let minTriggerW: CGFloat = 26
-        let fixedChrome: CGFloat = (compact ? 81 : 103) + actionsW + minTriggerW + rightRunRect.width + padX * 2
+        let fixedChrome: CGFloat = (compact ? 81 : 103) + actionsW + compareW + minTriggerW + rightRunRect.width + padX * 2 + gap
         let textRoom = max(0, bounds.width - fixedChrome)
 
         let upPrefix = compact ? "↑" : "↑ "
@@ -356,7 +384,7 @@ final class ServerCommandBarView: NSView {
 
         // Lay out left run: [Upload/Restore] [Download] […]
         var x = padX
-        let maxLeftEnd = max(padX + 60, rightX - minTriggerW - gap)
+        let maxLeftEnd = max(padX + 60, rightX - minTriggerW - compareW - gap * 2)
 
         if state.inTrash {
             let w = min(restoreButton.preferredWidth(minWidth: 44), max(28, (maxLeftEnd - x - actionsW - 36)))
@@ -377,17 +405,19 @@ final class ServerCommandBarView: NSView {
         x += actionsW
         leftRunRect = NSRect(x: padX, y: y, width: x - padX, height: h)
 
-        // Filter box vs magnifier trigger (collapses below 84pt matching Windows `FitFilter`).
-        let roomForFilter = rightX - x - gap
+        // Compare + Filter box vs magnifier trigger (collapses below 84pt matching Windows `FitFilter`).
+        let roomForFilter = rightX - x - gap - compareW - gap
         if roomForFilter >= 84 {
             let filterW = min(220, roomForFilter)
             filterBox.isHidden = false
             filterTrigger.isHidden = true
             filterBox.frame = NSRect(x: rightX - filterW, y: y, width: filterW, height: h)
+            compareButton.frame = NSRect(x: filterBox.frame.minX - gap - compareW, y: y, width: compareW, height: h)
         } else {
             filterBox.isHidden = true
             filterTrigger.isHidden = false
             filterTrigger.frame = NSRect(x: rightX - minTriggerW, y: y, width: minTriggerW, height: h)
+            compareButton.frame = NSRect(x: filterTrigger.frame.minX - 2 - compareW, y: y, width: compareW, height: h)
         }
         needsDisplay = true
     }
@@ -510,30 +540,27 @@ final class ServerCommandBarView: NSView {
     }
 
     private func presentFilterPopover() {
-        filterPopover?.performClose(nil)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = !Motion.reduceMotion
-        let controller = ChromeFilterPopoverController(
+        activeFilterPopover?.close()
+        let anchor = filterTrigger.isHidden ? self : filterTrigger
+        activeFilterPopover = FilterPopoverController.show(
+            of: anchor,
             initialText: state.filterText,
             placeholder: uiText("Search folder"),
-            onApply: { [weak self] text in
+            onTextChange: { [weak self] text in
                 guard let self else { return }
                 self.state.filterText = text
                 self.filterBox.setTextSilently(text)
                 self.delegate?.serverCommandBar(self, didChangeFilter: text)
-                self.delegate?.serverCommandBarDidCommitFilter(self)
-                popover.performClose(nil)
             },
-            onCancel: {
-                popover.performClose(nil)
+            onCommit: { [weak self] in
+                guard let self else { return }
+                self.delegate?.serverCommandBarDidCommitFilter(self)
+            },
+            onCancel: { [weak self] in
+                guard let self else { return }
+                self.delegate?.serverCommandBarDidCommitFilter(self)
             }
         )
-        popover.contentViewController = controller
-        filterPopover = popover
-        let anchor = filterTrigger.isHidden ? self : filterTrigger
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        controller.focusField()
     }
 
     // MARK: - Drawing
@@ -545,8 +572,11 @@ final class ServerCommandBarView: NSView {
         for rect in [leftRunRect, rightRunRect] where rect.width > 4 {
             ChromeStyle.drawPillRun(in: rect)
         }
-        if !filterTrigger.isHidden {
-            ChromeStyle.drawPillRun(in: filterTrigger.frame)
+        if !compareButton.isHidden {
+            let compareContainer = filterBox.isHidden
+                ? compareButton.frame.union(filterTrigger.frame)
+                : compareButton.frame
+            ChromeStyle.drawPillRun(in: compareContainer)
         }
 
         Palette.border.setFill()
