@@ -457,27 +457,29 @@ enum SftpEditStore {
         } catch let err as SftpProtocolError where err.isNotFound {
             throw SftpEditConflictError("The remote file no longer exists.")
         }
-        defer {
-            Task { try? await client.close(handle) }
-        }
 
-        var done: Int64 = 0
-        while done < length {
-            try ensureConnected(site: site, client: client)
-            let toRead = UInt32(min(Int64(min(chunkSize, client.maxReadLength)), length - done))
-            guard let chunk = try await client.read(handle: handle, offset: UInt64(done), length: toRead),
-                  !chunk.isEmpty else {
+        do {
+            var done: Int64 = 0
+            while done < length {
+                try ensureConnected(site: site, client: client)
+                let toRead = UInt32(min(Int64(min(chunkSize, client.maxReadLength)), length - done))
+                guard let chunk = try await client.read(handle: handle, offset: UInt64(done), length: toRead),
+                      !chunk.isEmpty else {
+                    throw SftpEditConflictError("The remote file has changed.")
+                }
+                hasher.update(data: chunk)
+                done += Int64(chunk.count)
+                onProgress(done)
+            }
+            if let extra = try await client.read(handle: handle, offset: UInt64(done), length: 1), !extra.isEmpty {
                 throw SftpEditConflictError("The remote file has changed.")
             }
-            hasher.update(data: chunk)
-            done += Int64(chunk.count)
-            onProgress(done)
+            try? await client.close(handle)
+            return hasher.finalize().map { String(format: "%02X", $0) }.joined()
+        } catch {
+            try? await client.close(handle)
+            throw error
         }
-        if let extra = try await client.read(handle: handle, offset: UInt64(done), length: 1), !extra.isEmpty {
-            throw SftpEditConflictError("The remote file has changed.")
-        }
-        try? await client.close(handle)
-        return hasher.finalize().map { String(format: "%02X", $0) }.joined()
     }
 
     private static func inspectRegularFile(

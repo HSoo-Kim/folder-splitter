@@ -1017,6 +1017,7 @@ enum SftpCatalogStore {
             var shift: UInt32 = 0
             while true {
                 guard let byte = readByte() else { return nil }
+                if shift == 28 && (byte & 0xF0) != 0 { return nil }
                 length |= UInt32(byte & 0x7F) << shift
                 if (byte & 0x80) == 0 { break }
                 shift += 7

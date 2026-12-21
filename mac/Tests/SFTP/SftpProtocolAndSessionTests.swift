@@ -211,11 +211,13 @@ struct SftpProtocolAndSessionTests {
         let pwArgs = SftpSession.buildSshArguments(
             profile: pwProfile,
             controlPath: controlPath,
-            knownHostsPath: "/tmp/kh-test"
+            knownHostsPath: "/tmp/kh-test",
+            hostKeyAlgorithm: "ssh-rsa"
         )
         #expect(pwArgs.contains("PubkeyAuthentication=no"))
         #expect(pwArgs.contains("PasswordAuthentication=yes"))
         #expect(pwArgs.contains("IdentityAgent=none"))
+        #expect(pwArgs.contains("HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256,ssh-rsa"))
     }
 
     // MARK: - 3. Host Key Verification (TOFU + Fail-Closed Mismatch + Real ssh-keygen Cross-Check)

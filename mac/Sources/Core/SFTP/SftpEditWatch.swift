@@ -25,6 +25,7 @@ final class SftpEditWatch: @unchecked Sendable {
     private let debounceNs: UInt64
     private let fallbackPollNs: UInt64
     private let queue = DispatchQueue(label: "FolderSplitter.SftpEditWatch", qos: .utility)
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private let lock = NSLock()
     private let onChange: @MainActor () -> Void
 
@@ -51,6 +52,7 @@ final class SftpEditWatch: @unchecked Sendable {
         self.lastSnapshot = Self.readMetadata(path: fileURL.path) ?? FileMetadata(
             exists: false, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0, inode: 0
         )
+        self.queue.setSpecific(key: queueKey, value: 1)
 
         let timerSource = DispatchSource.makeTimerSource(queue: queue)
         timerSource.setEventHandler { [weak self] in
@@ -191,10 +193,15 @@ final class SftpEditWatch: @unchecked Sendable {
         }
         timerRef?.cancel()
         if let fsStream {
-            queue.sync {
+            let disposeStream = {
                 FSEventStreamStop(fsStream)
                 FSEventStreamInvalidate(fsStream)
                 FSEventStreamRelease(fsStream)
+            }
+            if DispatchQueue.getSpecific(key: queueKey) != nil {
+                disposeStream()
+            } else {
+                queue.sync(execute: disposeStream)
             }
         }
     }

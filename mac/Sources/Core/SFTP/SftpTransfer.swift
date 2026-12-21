@@ -1274,7 +1274,15 @@ enum SftpTransfer {
                     guard let chunk, !chunk.isEmpty else { break }
                     try Task.checkCancellation()
                     try await destination.use { dClient in
-                        try await dClient.write(handle: dHandle, offset: currentOffset, data: chunk)
+                        let step = max(4096, min(chunkSize, dClient.maxWriteLength))
+                        var pos = 0
+                        while pos < chunk.count {
+                            try Task.checkCancellation()
+                            let end = min(pos + step, chunk.count)
+                            let slice = (pos == 0 && end == chunk.count) ? chunk : Data(chunk[pos..<end])
+                            try await dClient.write(handle: dHandle, offset: currentOffset + UInt64(pos), data: slice)
+                            pos = end
+                        }
                     }
                     offset += UInt64(chunk.count)
                     onChunk(Int64(chunk.count))

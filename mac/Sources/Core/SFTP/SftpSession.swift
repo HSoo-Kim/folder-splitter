@@ -510,7 +510,8 @@ enum SftpSession {
             "-o", "NumberOfPasswordPrompts=1"
         ]
         if let algo = hostKeyAlgorithm, !algo.isEmpty {
-            args.append(contentsOf: ["-o", "HostKeyAlgorithms=\(algo)"])
+            let negotiated = (algo == "ssh-rsa") ? "rsa-sha2-512,rsa-sha2-256,ssh-rsa" : algo
+            args.append(contentsOf: ["-o", "HostKeyAlgorithms=\(negotiated)"])
         }
         if !profile.keyFile.isEmpty {
             args.append(contentsOf: [
@@ -628,6 +629,16 @@ enum SftpSession {
             user: profile.user
         )
 
+        // Create teardown runner up front so failed connects after ControlMaster startup
+        // (e.g. failed `resolveStartPath`) cleanly send `-O exit` instead of leaking a 300s master.
+        let runner = SftpOpenSshCommandRunner(
+            host: profile.host,
+            port: profile.port,
+            user: profile.user,
+            controlPath: controlPath,
+            knownHostsPath: knownHostsPath
+        )
+
         // One-shot askpass server that releases the in-memory secret at most once per connect.
         let secretBox = OneShotSecretBox(secret: secret)
         let askpass = try SftpAskpassServer { _ in
@@ -648,19 +659,24 @@ enum SftpSession {
         env.removeValue(forKey: "SSH_AUTH_SOCK")
         for (k, v) in askpass.environmentOverrides { env[k] = v }
 
-        let transport = try SftpProcessTransport(
-            executablePath: "/usr/bin/ssh",
-            arguments: sshArgs,
-            environment: env,
-            captureStderr: true
-        )
+        let transport: SftpProcessTransport
+        do {
+            transport = try SftpProcessTransport(
+                executablePath: "/usr/bin/ssh",
+                arguments: sshArgs,
+                environment: env,
+                captureStderr: true
+            )
+        } catch {
+            runner.close()
+            throw error
+        }
         let client = SftpClient(transport: transport)
         var transferredOwnership = false
         defer {
             if !transferredOwnership {
                 client.closeConnection()
-                _ = Darwin.unlink(controlPath)
-                _ = Darwin.unlink(knownHostsPath)
+                runner.close()
             }
         }
 
@@ -683,13 +699,6 @@ enum SftpSession {
         var connectedProfile = profile
         connectedProfile.fingerprint = matchedKey.fingerprint
 
-        let runner = SftpOpenSshCommandRunner(
-            host: connectedProfile.host,
-            port: connectedProfile.port,
-            user: connectedProfile.user,
-            controlPath: controlPath,
-            knownHostsPath: knownHostsPath
-        )
         let usableRunner: (any SftpCommandRunning)? = await probeCommandRunner(runner) ? runner : nil
         if usableRunner == nil {
             // Keep knownHostsPath/controlPath owned by a teardown runner on disconnect.
