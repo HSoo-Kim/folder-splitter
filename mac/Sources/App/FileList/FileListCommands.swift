@@ -6,6 +6,14 @@ private enum FileListClipboard {
     @MainActor static var urls: [URL] {
         (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
+
+    @MainActor static var remoteURLs: [URL] {
+        FileDrop.readURLs(from: .general).filter(LocationURL.isSFTP(_:))
+    }
+
+    @MainActor static var hasAnyItems: Bool {
+        !urls.isEmpty || !remoteURLs.isEmpty
+    }
 }
 
 extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcurrency NSServicesMenuRequestor {
@@ -37,7 +45,11 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
 
     @objc func bulkRename(_ sender: Any?) {
         guard !isTextEditing, !selectedURLs.isEmpty, let window = view.window else { return }
-        UIHooks.presentBulkRename?(selectedURLs, window)
+        if let hook = UIHooks.presentBulkRename {
+            hook(selectedURLs, window)
+        } else {
+            BulkRenameSheetController.present(for: selectedURLs, in: window)
+        }
     }
 
     @objc func duplicateSelection(_ sender: Any?) {
@@ -80,6 +92,23 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         performFileOperation { await AppServices.shared.fileOperations.compress(urls) }
     }
 
+    @objc func extractArchive(_ sender: Any?) {
+        guard !isTextEditing, let archive = selectedArchiveURL, let window = view.window else { return }
+        let onComplete: (URL, Bool) -> Void = { [weak self] destination, showFiles in
+            guard let self else { return }
+            if showFiles {
+                self.host?.open(destination, disposition: .current)
+            } else {
+                self.reloadPreservingState()
+            }
+        }
+        if let hook = UIHooks.presentExtractDialog {
+            hook(archive, window, onComplete)
+        } else {
+            ExtractSheetController.present(archive: archive, in: window, completion: onComplete)
+        }
+    }
+
     @objc func newFolder(_ sender: Any?) {
         guard !isTextEditing, let folder else { return }
         do {
@@ -101,15 +130,40 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         performFileOperation { await AppServices.shared.fileOperations.moveToTrash(urls) }
     }
 
+    @objc func deletePermanently(_ sender: Any?) {
+        let urls = selectedURLs
+        guard !isTextEditing, !urls.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = urls.count == 1
+            ? uiText("Delete this item permanently?")
+            : uiText("Delete {0} items permanently?", "\(urls.count)")
+        alert.informativeText = urls.count == 1
+            ? uiText("This cannot be undone. This item and all of its contents will be deleted immediately.")
+            : uiText("This cannot be undone. Selected items and all of their contents will be deleted immediately.")
+        let cancelButton = alert.addButton(withTitle: uiText("Cancel"))
+        cancelButton.keyEquivalent = "\r"
+        let deleteButton = alert.addButton(withTitle: uiText("Delete permanently"))
+        deleteButton.keyEquivalent = ""
+        deleteButton.hasDestructiveAction = true
+        let runDelete: () -> Void = { [weak self] in
+            self?.performFileOperation { await AppServices.shared.fileOperations.deletePermanently(urls) }
+        }
+        if let window = view.window {
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertSecondButtonReturn { runDelete() }
+            }
+        } else if alert.runModal() == .alertSecondButtonReturn {
+            runDelete()
+        }
+    }
+
     @objc func copy(_ sender: Any?) { writeClipboard(cut: false) }
     @objc func cut(_ sender: Any?) { writeClipboard(cut: true) }
 
     private func writeClipboard(cut: Bool) {
         guard !isTextEditing, !selectedURLs.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.writeObjects(selectedURLs as [NSURL])
-        if cut { pasteboard.setString("1", forType: FileListClipboard.cutType) }
+        FileDrop.writeURLs(selectedURLs, to: .general, cut: cut)
     }
 
     @objc func paste(_ sender: Any?) {
@@ -120,6 +174,11 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
 
     private func pasteFiles(moving: Bool) {
         guard !isTextEditing, let folder else { return }
+        let remoteURLs = FileListClipboard.remoteURLs
+        if !remoteURLs.isEmpty {
+            downloadRemoteItems(remoteURLs, to: folder)
+            return
+        }
         let urls = FileListClipboard.urls
         guard !urls.isEmpty else { return }
         let sourceFolders = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL })
@@ -140,6 +199,53 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
                 }
             }
             self?.finishFileOperation(outcome, destination: folder, sourceFolders: sourceFolders)
+        }
+    }
+
+    /// Downloads remote `sftp://` clipboard/dragged items into a local destination folder.
+    func downloadRemoteItems(_ remoteURLs: [URL], to destination: URL) {
+        var byAlias: [String: (alias: String, paths: [String])] = [:]
+        var aliasOrder: [String] = []
+        for url in remoteURLs {
+            guard let remote = LocationURL.sftpPath(from: url) else { continue }
+            let key = remote.alias.lowercased()
+            if byAlias[key] == nil {
+                byAlias[key] = (remote.alias, [remote.path])
+                aliasOrder.append(key)
+            } else {
+                byAlias[key]?.paths.append(remote.path)
+            }
+        }
+        let destPath = destination.standardizedFileURL.path
+        for key in aliasOrder {
+            guard let group = byAlias[key] else { continue }
+            let request = SftpTransferRequest(
+                sourceAlias: group.alias,
+                sourcePaths: group.paths,
+                destinationAlias: nil,
+                destinationDirectory: destPath,
+                direction: .download
+            )
+            if let window = view.window, let hook = UIHooks.presentSftpTransfer {
+                hook(request, window) { [weak self] _ in
+                    self?.reloadPreservingState()
+                }
+            } else if let sftp = AppServices.shared?.sftp {
+                Task { [weak self] in
+                    let summary = await sftp.transfer(
+                        request,
+                        progress: { _ in },
+                        resolveConflict: { _ in SftpConflictResolution(choice: .keepBoth) }
+                    )
+                    guard let self else { return }
+                    self.reloadPreservingState()
+                    if let error = summary.errorMessage {
+                        self.presentError(error)
+                    }
+                }
+            } else {
+                presentError(uiText("Connect to {0} first.", group.alias))
+            }
         }
     }
 
@@ -165,6 +271,28 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     private func transferToOtherPane(mode: TransferMode) {
         guard !isTextEditing, let destination = host?.otherPaneFolder, !selectedURLs.isEmpty else { return }
         let urls = selectedURLs
+        if let destRemote = LocationURL.sftpPath(from: destination) {
+            let request = SftpTransferRequest(
+                sourceAlias: nil,
+                sourcePaths: urls.map { $0.standardizedFileURL.path },
+                destinationAlias: destRemote.alias,
+                destinationDirectory: destRemote.path,
+                direction: .upload
+            )
+            if let window = view.window, let hook = UIHooks.presentSftpTransfer {
+                hook(request, window, nil)
+            } else if let sftp = AppServices.shared?.sftp {
+                Task { [weak self] in
+                    let summary = await sftp.transfer(
+                        request,
+                        progress: { _ in },
+                        resolveConflict: { _ in SftpConflictResolution(choice: .keepBoth) }
+                    )
+                    if let error = summary.errorMessage { self?.presentError(error) }
+                }
+            }
+            return
+        }
         performFileOperation(destination: destination) {
             await AppServices.shared.fileOperations.transfer(urls, to: destination, mode: mode)
         }
@@ -179,7 +307,7 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         let destination = selectedItems.count == 1 && selectedItems[0].isDirectory ? selectedItems[0].url : folder
         guard let destination else { return }
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            presentError(tr("Terminal could not be found.", "터미널을 찾을 수 없습니다.")); return
+            presentError(tr("Terminal could not be found.", "터미널을 찾을 수 없습니다.", "找不到终端。", "ターミナルが見つかりませんでした。")); return
         }
         openWithApplication(terminal, urls: [destination])
     }
@@ -204,6 +332,52 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         var settings = viewSettings
         settings.viewMode = .list
         applyViewSettings(settings)
+    }
+
+    @objc func setViewModePreset(_ sender: Any?) {
+        guard let mode = resolveViewMode(from: sender) else { return }
+        var settings = viewSettings
+        settings.viewMode = mode
+        switch mode {
+        case .extraLargeIcons: settings.iconSize = 256
+        case .largeIcons: settings.iconSize = 96
+        case .mediumIcons: settings.iconSize = 48
+        case .smallIcons: settings.iconSize = 32
+        case .tiles: settings.iconSize = 48
+        case .content: settings.iconSize = 32
+        case .icons: settings.iconSize = SettingsStore.shared.settings.defaultView.iconSize
+        case .list, .compactList: break
+        }
+        applyViewSettings(settings)
+    }
+
+    @objc func setGroupBy(_ sender: Any?) {
+        guard let groupBy = resolveGroupBy(from: sender) else { return }
+        var settings = viewSettings
+        settings.groupBy = groupBy
+        applyViewSettings(settings)
+    }
+
+    private func resolveViewMode(from sender: Any?) -> ViewMode? {
+        if let item = sender as? NSMenuItem {
+            if let mode = item.representedObject as? ViewMode { return mode }
+            if let raw = item.representedObject as? String, let mode = ViewMode(rawValue: raw) { return mode }
+            if ViewMode.allCases.indices.contains(item.tag) { return ViewMode.allCases[item.tag] }
+        } else if let control = sender as? NSControl {
+            if ViewMode.allCases.indices.contains(control.tag) { return ViewMode.allCases[control.tag] }
+        }
+        return nil
+    }
+
+    private func resolveGroupBy(from sender: Any?) -> GroupBy? {
+        if let item = sender as? NSMenuItem {
+            if let group = item.representedObject as? GroupBy { return group }
+            if let raw = item.representedObject as? String, let group = GroupBy(rawValue: raw) { return group }
+            if GroupBy.allCases.indices.contains(item.tag) { return GroupBy.allCases[item.tag] }
+        } else if let control = sender as? NSControl {
+            if GroupBy.allCases.indices.contains(control.tag) { return GroupBy.allCases[control.tag] }
+        }
+        return nil
     }
 
     @objc func sortBy(_ sender: Any?) {
@@ -262,10 +436,10 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if isTextEditing {
             switch menuItem.action {
-            case #selector(moveToTrash(_:)), #selector(renameSelection(_:)), #selector(bulkRename(_:)),
-                 #selector(duplicateSelection(_:)), #selector(compressSelection(_:)), #selector(makeAlias(_:)),
-                 #selector(newFolder(_:)), #selector(newFolderWithSelection(_:)),
-                 #selector(copyToOtherPane(_:)), #selector(moveToOtherPane(_:)),
+            case #selector(moveToTrash(_:)), #selector(deletePermanently(_:)), #selector(renameSelection(_:)),
+                 #selector(bulkRename(_:)), #selector(duplicateSelection(_:)), #selector(compressSelection(_:)),
+                 #selector(extractArchive(_:)), #selector(makeAlias(_:)), #selector(newFolder(_:)),
+                 #selector(newFolderWithSelection(_:)), #selector(copyToOtherPane(_:)), #selector(moveToOtherPane(_:)),
                  #selector(copy(_:)), #selector(cut(_:)), #selector(paste(_:)), #selector(pasteAsMove(_:)),
                  #selector(selectAll(_:)), #selector(deselectAll(_:)),
                  #selector(downloadCloudSelection(_:)), #selector(removeCloudDownload(_:)):
@@ -287,28 +461,57 @@ extension FileListViewController: FileCommands, NSMenuItemValidation, @preconcur
         case #selector(setViewModeList(_:)):
             menuItem.state = viewSettings.viewMode == .list ? .on : .off
             return folder != nil
+        case #selector(setViewModePreset(_:)):
+            guard let mode = resolveViewMode(from: menuItem) else { return false }
+            menuItem.state = viewSettings.viewMode == mode ? .on : .off
+            return folder != nil
+        case #selector(setGroupBy(_:)):
+            guard let group = resolveGroupBy(from: menuItem) else { return false }
+            menuItem.state = viewSettings.groupBy == group ? .on : .off
+            return folder != nil
         case #selector(sortBy(_:)):
             guard SortKey.allCases.indices.contains(menuItem.tag) else { return false }
             menuItem.state = viewSettings.sortKey == SortKey.allCases[menuItem.tag] ? .on : .off
             return folder != nil
         case #selector(toggleSortDirection(_:)):
-            menuItem.title = viewSettings.ascending ? tr("Sort Descending", "내림차순 정렬") : tr("Sort Ascending", "오름차순 정렬")
+            menuItem.title = viewSettings.ascending
+                ? tr("Sort Descending", "내림차순 정렬", "降序排序", "降順で並べ替え")
+                : tr("Sort Ascending", "오름차순 정렬", "升序排序", "昇順で並べ替え")
             return folder != nil
         case #selector(renameSelection(_:)), #selector(bulkRename(_:)):
-            menuItem.title = count > 1 ? tr("Rename \(count) Items…", "항목 \(count)개 이름 변경…") : tr("Rename…", "이름 변경…")
+            menuItem.title = count > 1 ? uiText("Rename {0} items", "\(count)") + "…" : uiText("Rename") + "…"
             return hasSelection
         case #selector(moveToTrash(_:)):
-            menuItem.title = count > 1 ? tr("Move \(count) Items to Trash", "항목 \(count)개를 휴지통으로 이동") : tr("Move to Trash", "휴지통으로 이동")
+            menuItem.title = count > 1
+                ? tr("Move \(count) Items to Trash", "항목 \(count)개를 휴지통으로 이동", "将 \(count) 个项目移到废纸篓", "\(count) 項目をゴミ箱に入れる")
+                : uiText("Move to Trash")
+            return hasSelection
+        case #selector(deletePermanently(_:)):
             return hasSelection
         case #selector(compressSelection(_:)):
-            menuItem.title = count == 1 ? tr("Compress “\(selectedURLs[0].lastPathComponent)”", "‘\(selectedURLs[0].lastPathComponent)’ 압축") : tr("Compress \(count) Items", "항목 \(count)개 압축")
+            menuItem.title = count == 1
+                ? tr("Compress “\(selectedURLs[0].lastPathComponent)”", "‘\(selectedURLs[0].lastPathComponent)’ 압축", "压缩“\(selectedURLs[0].lastPathComponent)”", "「\(selectedURLs[0].lastPathComponent)」を圧縮")
+                : tr("Compress \(count) Items", "항목 \(count)개 압축", "压缩 \(count) 个项目", "\(count) 項目を圧縮")
             return hasSelection
+        case #selector(extractArchive(_:)):
+            return selectedArchiveURL != nil
         case #selector(newFolderWithSelection(_:)):
-            menuItem.title = tr("New Folder with Selection (\(count) Items)", "선택 항목을 포함한 새로운 폴더(항목 \(count)개)")
+            menuItem.title = tr(
+                "New Folder with Selection (\(count) Items)",
+                "선택 항목을 포함한 새로운 폴더(항목 \(count)개)",
+                "用所选项目新建文件夹（\(count) 个项目）",
+                "選択項目から新規フォルダー（\(count) 項目）"
+            )
             return hasSelection && folder != nil
         case #selector(paste(_:)):
+            if !FileListClipboard.remoteURLs.isEmpty {
+                menuItem.title = uiText("Download to local")
+                return folder != nil
+            }
             let urls = FileListClipboard.urls
-            menuItem.title = NSPasteboard.general.string(forType: FileListClipboard.cutType) == "1" ? tr("Move Items Here", "항목을 여기로 이동") : tr("Paste Items", "항목 붙여넣기")
+            menuItem.title = NSPasteboard.general.string(forType: FileListClipboard.cutType) == "1"
+                ? tr("Move Items Here", "항목을 여기로 이동", "将项目移到这里", "項目をここに移動")
+                : tr("Paste Items", "항목 붙여넣기", "粘贴项目", "項目をペースト")
             return folder != nil && !urls.isEmpty
         case #selector(pasteAsMove(_:)):
             return folder != nil && !FileListClipboard.urls.isEmpty
