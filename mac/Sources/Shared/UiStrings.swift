@@ -29,10 +29,45 @@ enum UiStrings {
         guard !args.isEmpty else { return template }
         var result = template
         for (index, value) in args.enumerated() {
+            let groupedToken = "{\(index):N0}"
+            if result.contains(groupedToken) {
+                let formatted = formatGroupedNumber(value)
+                result = result.replacingOccurrences(of: groupedToken, with: formatted)
+            }
             result = result.replacingOccurrences(of: "{\(index)}", with: value)
-            result = result.replacingOccurrences(of: "{\(index):N0}", with: value)
         }
         return result
+    }
+
+    private static func formatGroupedNumber(_ value: String) -> String {
+        if let intValue = Int64(value) {
+            return numberFormatter(for: Loc.resolvedLanguage).string(from: NSNumber(value: intValue)) ?? value
+        }
+        if let doubleValue = Double(value), doubleValue.isFinite {
+            return numberFormatter(for: Loc.resolvedLanguage).string(from: NSNumber(value: doubleValue.rounded())) ?? value
+        }
+        return value
+    }
+
+    private static func numberFormatter(for lang: AppLanguage) -> NumberFormatter {
+        switch lang {
+        case .korean: return koNumberFormatter
+        case .chineseSimplified: return zhNumberFormatter
+        case .japanese: return jaNumberFormatter
+        case .english, .system: return enNumberFormatter
+        }
+    }
+
+    private static let enNumberFormatter = makeNumberFormatter("en_US")
+    private static let koNumberFormatter = makeNumberFormatter("ko_KR")
+    private static let zhNumberFormatter = makeNumberFormatter("zh_CN")
+    private static let jaNumberFormatter = makeNumberFormatter("ja_JP")
+    private static func makeNumberFormatter(_ id: String) -> NumberFormatter {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: id)
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        return f
     }
 
     private static let lowercasedTable: [String: Entry] = {

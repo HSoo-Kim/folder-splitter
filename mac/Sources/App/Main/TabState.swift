@@ -9,6 +9,7 @@ final class TabState {
     private(set) var folder: URL?
     private(set) var back: [URL]
     private(set) var forward: [URL]
+    var isPinned: Bool
     /// Created the first time the tab is shown, then kept so scroll and selection survive tab switches.
     var list: FileListViewController?
     /// Small folder icon for the tab, loaded off the main thread.
@@ -16,9 +17,10 @@ final class TabState {
     /// Finder display name of `folder`, resolved off the main thread (see `quickName` until then).
     var resolvedTitle: String?
 
-    init(id: UUID = UUID(), folder: URL?) {
+    init(id: UUID = UUID(), folder: URL?, isPinned: Bool = false) {
         self.id = id
         self.folder = folder
+        self.isPinned = isPinned
         back = []
         forward = []
     }
@@ -28,12 +30,14 @@ final class TabState {
         folder = snapshot.path.flatMap { LocationURL.parse($0, isDirectory: true) }
         back = snapshot.back.suffix(Self.historyLimit).compactMap { LocationURL.parse($0, isDirectory: true) }
         forward = snapshot.forward.suffix(Self.historyLimit).compactMap { LocationURL.parse($0, isDirectory: true) }
+        isPinned = snapshot.isPinned
     }
 
     var snapshot: TabSnapshot {
         TabSnapshot(id: id, path: folder.map(LocationURL.serialize(_:)),
                     back: back.map(LocationURL.serialize(_:)),
-                    forward: forward.map(LocationURL.serialize(_:)))
+                    forward: forward.map(LocationURL.serialize(_:)),
+                    isPinned: isPinned)
     }
 
     var isBlank: Bool { folder == nil }
@@ -49,7 +53,7 @@ final class TabState {
     /// Moves to `url`, recording the current folder in the back history.
     func navigate(to url: URL) {
         let target = LocationURL.normalize(url)
-        guard target != folder else { return }
+        if let folder, LocationURL.sameLocation(target, folder) { return }
         if let folder {
             back.append(folder)
             if back.count > Self.historyLimit { back.removeFirst(back.count - Self.historyLimit) }

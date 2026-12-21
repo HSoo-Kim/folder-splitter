@@ -202,8 +202,13 @@ enum SftpProfileValidation {
             if ch.unicodeScalars.contains(where: SftpPath.isControlScalar) { return false }
         }
         if host.contains(":") {
-            // IPv6 (optional %zone stripped for inet_pton check)
-            let addressPart = host.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? host
+            // IPv6 (optional non-empty %zone stripped for inet_pton check)
+            let parts = host.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                let zone = parts[1]
+                guard !zone.isEmpty, !zone.contains("%") else { return false }
+            }
+            let addressPart = String(parts[0])
             var addr6 = in6_addr()
             return addressPart.withCString { inet_pton(AF_INET6, $0, &addr6) } == 1
         }

@@ -132,6 +132,12 @@ struct Wave1ParityTests {
         #expect(LocationURL.isWithin(url, parent))
         #expect(LocationURL.isWithin(url, root))
 
+        // Case-insensitive alias equality via LocationURL.sameLocation
+        let upperAlias = try #require(LocationURL.sftpURL(alias: "LAB_01", posixPath: "/my folder/#1/100% file/한글 보고서.txt"))
+        let diffCasePath = try #require(LocationURL.sftpURL(alias: "Lab_01", posixPath: "/MY FOLDER/#1/100% file/한글 보고서.txt"))
+        #expect(LocationURL.sameLocation(url, upperAlias))
+        #expect(!LocationURL.sameLocation(url, diffCasePath))
+
         // PathText resolution inside an SFTP base
         #expect(PathText.looksLikePath(raw))
         #expect(PathText.resolve("/var/log/../www", relativeTo: root).flatMap(LocationURL.serialize(_:)) == "sftp://Lab_01/var/www")
@@ -188,6 +194,8 @@ struct Wave1ParityTests {
         // Validation rejections
         #expect(!SftpProfileValidation.isValidHost("-bad.host"))
         #expect(!SftpProfileValidation.isValidHost("host/path"))
+        #expect(!SftpProfileValidation.isValidHost("fe80::1%"))
+        #expect(SftpProfileValidation.isValidHost("fe80::1%en0"))
         #expect(SftpProfileValidation.isValidHost("::1"))
         #expect(SftpProfileValidation.cleanHost("[::1]") == "::1")
         #expect(SftpProfileValidation.normalizeSearchPaths("/ok/path\n/bad/../path") == nil)
@@ -213,17 +221,29 @@ struct Wave1ParityTests {
         Loc.language = .chineseSimplified
         #expect(tr("Folder tree", "폴더 트리") == "文件夹树")
         #expect(uiText("Connect to {0}", "Lab-01") == "连接到 Lab-01")
+        #expect(uiText("Indexing · {0:N0} items", "12345") == "正在建立索引 · 已检查 12,345 项")
+        #expect(GroupBy.none.title == "不分组")
+        #expect(GroupBy.kind.title == "分组依据：类型")
+        #expect(ViewMode.content.isListBased && ViewMode.content.defaultIconSize == 32)
         #expect(Format.bytes(512) == "512 字节")
         #expect(Format.items(3) == "3 个项目")
 
         Loc.language = .japanese
         #expect(tr("Folder tree", "폴더 트리") == "フォルダーツリー")
         #expect(uiText("Connect to {0}", "Lab-01") == "Lab-01 に接続")
+        #expect(uiText("Indexing · {0:N0} items", "12345") == "索引作成中 · 12,345 件を確認済み")
+        #expect(GroupBy.none.title == "グループなし")
+        #expect(GroupBy.kind.title == "グループ: 種類")
+        #expect(GroupBy.modified.title == "グループ: 更新日時")
         #expect(Format.bytes(512) == "512 バイト")
         #expect(Format.items(3) == "3 項目")
 
         Loc.language = .korean
         #expect(tr("Folder tree", "폴더 트리") == "폴더 트리")
+        #expect(uiText("Indexing · {0:N0} items", "12345") == "색인 중 · 12,345개 확인")
+        #expect(GroupBy.none.title == "그룹 없음")
+        #expect(GroupBy.kind.title == "그룹: 유형")
+        #expect(GroupBy.modified.title == "그룹: 수정한 날짜")
         #expect(Format.bytes(512) == "512바이트")
 
         Loc.language = .english

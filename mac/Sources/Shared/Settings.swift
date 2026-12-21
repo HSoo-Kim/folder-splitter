@@ -50,12 +50,13 @@ enum ViewMode: String, Codable, CaseIterable, Sendable {
     case smallIcons
     case compactList
     case tiles
+    case content
 
     var isIconBased: Bool {
         switch self {
         case .icons, .extraLargeIcons, .largeIcons, .mediumIcons, .smallIcons, .tiles:
             return true
-        case .list, .compactList:
+        case .list, .compactList, .content:
             return false
         }
     }
@@ -69,7 +70,22 @@ enum ViewMode: String, Codable, CaseIterable, Sendable {
         case .mediumIcons, .icons: return 72
         case .tiles: return 64
         case .smallIcons: return 48
+        case .content: return 32
         case .list, .compactList: return 72
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .list: return uiText("Details")
+        case .icons: return uiText("Icons view")
+        case .extraLargeIcons: return uiText("Extra large icons")
+        case .largeIcons: return uiText("Large icons")
+        case .mediumIcons: return uiText("Medium icons")
+        case .smallIcons: return uiText("Small icons")
+        case .compactList: return uiText("List")
+        case .tiles: return uiText("Tiles")
+        case .content: return uiText("Content")
         }
     }
 }
@@ -81,9 +97,9 @@ enum GroupBy: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .none: return tr("No grouping", "그룹화 안 함", "不分组", "グループ化しない")
-        case .kind: return tr("Group by: Type", "그룹 기준: 유형", "分组依据：类型", "グループ化: 種類")
-        case .modified: return tr("Group by: Date modified", "그룹 기준: 수정한 날짜", "分组依据：修改日期", "グループ化: 更新日時")
+        case .none: return uiText("No grouping")
+        case .kind: return uiText("Group by: {0}", uiText("Type"))
+        case .modified: return uiText("Group by: {0}", uiText("Date modified"))
         }
     }
 }
@@ -129,7 +145,7 @@ struct FolderViewSettings: Codable, Hashable, Sendable {
         sortKey = (try? c.decode(SortKey.self, forKey: .sortKey)) ?? .name
         ascending = (try? c.decode(Bool.self, forKey: .ascending)) ?? true
         let size = (try? c.decode(Double.self, forKey: .iconSize)) ?? 72
-        iconSize = size.isFinite ? min(max(size, 48), 256) : 72
+        iconSize = size.isFinite ? min(max(size, 16), 256) : 72
         groupBy = (try? c.decode(GroupBy.self, forKey: .groupBy)) ?? .none
     }
 }

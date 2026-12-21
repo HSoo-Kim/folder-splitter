@@ -73,9 +73,10 @@ enum FileDrop {
         let destination = LocationURL.normalize(folder)
         let items = urls.filter { url in
             let source = LocationURL.normalize(url)
-            return source != destination
+            let parentSame = LocationURL.parent(of: source).map { LocationURL.sameLocation($0, destination) } ?? false
+            return !LocationURL.sameLocation(source, destination)
                 && !LocationURL.isWithin(destination, source)
-                && LocationURL.parent(of: source) != destination
+                && !parentSame
         }
         guard !items.isEmpty, let mode = mode(for: items, into: destination, operation: operation) else { return false }
         let operations = AppServices.shared.fileOperations

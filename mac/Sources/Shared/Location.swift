@@ -271,6 +271,14 @@ enum LocationURL {
         return PathText.abbreviated(url)
     }
 
+    static func sameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
+        if let a = sftpPath(from: lhs), let b = sftpPath(from: rhs) {
+            return a.canonicalKey == b.canonicalKey
+        }
+        guard lhs.isFileURL && rhs.isFileURL else { return false }
+        return lhs.standardizedFileURL == rhs.standardizedFileURL
+    }
+
     static func isWithin(_ url: URL, _ folder: URL) -> Bool {
         if let a = sftpPath(from: url), let b = sftpPath(from: folder) {
             return a.alias.caseInsensitiveCompare(b.alias) == .orderedSame
