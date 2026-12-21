@@ -163,6 +163,15 @@ struct SidebarEntry: @unchecked Sendable {
 // MARK: - Finder Favorites Importer & JSON Import/Export
 
 enum SidebarFavoritesSupport {
+    /// Canonical deduplication key: preserves case-sensitive POSIX paths for `sftp://` URLs
+    /// (case-insensitive server alias only) while folding local paths on macOS case-insensitively.
+    static func canonicalKey(for url: URL) -> String {
+        if let remote = LocationURL.sftpPath(from: url) {
+            return remote.canonicalKey
+        }
+        return PathText.nfc(url.standardizedFileURL.path).lowercased()
+    }
+
     private static let sharedFileListNames = [
         "com.apple.LSSharedFileList.FavoriteItems.sfl3",
         "com.apple.LSSharedFileList.FavoriteItems.sfl2"
@@ -353,7 +362,7 @@ enum SidebarFavoritesSupport {
         let favs = AppServices.shared.favorites
         var seen = Set<String>()
         for url in favs.deletedFavorites {
-            let key = LocationURL.serialize(url).lowercased()
+            let key = SidebarFavoritesSupport.canonicalKey(for: url)
             if seen.insert(key).inserted {
                 let title = LocationURL.displayName(of: url)
                 candidates.append(("\(title) — \(LocationURL.abbreviated(url))", url))
@@ -369,7 +378,7 @@ enum SidebarFavoritesSupport {
             fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
         ]
         for url in standards.compactMap({ $0 }) where !favs.contains(url) {
-            let key = LocationURL.serialize(url).lowercased()
+            let key = SidebarFavoritesSupport.canonicalKey(for: url)
             if seen.insert(key).inserted {
                 candidates.append(("\(LocationURL.displayName(of: url)) — \(LocationURL.abbreviated(url))", url))
             }

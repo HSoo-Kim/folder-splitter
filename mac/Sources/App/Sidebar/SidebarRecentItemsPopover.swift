@@ -155,9 +155,9 @@ import AppKit
 
             guard let self, !Task.isCancelled else { return }
             var combined = self.rows
-            var seen = Set(combined.map { LocationURL.serialize($0.url).lowercased() })
+            var seen = Set(combined.map { SidebarFavoritesSupport.canonicalKey(for: $0.url) })
             for file in recentFiles {
-                let key = LocationURL.serialize(file.url).lowercased()
+                let key = SidebarFavoritesSupport.canonicalKey(for: file.url)
                 if seen.insert(key).inserted { combined.append(file) }
             }
             self.rows = combined

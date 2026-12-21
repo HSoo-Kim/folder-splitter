@@ -820,7 +820,7 @@ private final class SidebarPinDropContainer: NSView {
         let generation = favoriteGeneration
         let favorites = AppServices.shared.favorites.favorites
         favoriteEntries = favorites.map { url in
-            let key = LocationURL.serialize(url).lowercased()
+            let key = SidebarFavoritesSupport.canonicalKey(for: url)
             return entryCache[key] ?? SidebarEntry.cached(url)
         }
         rebuildFavoriteNodes()
@@ -832,7 +832,7 @@ private final class SidebarPinDropContainer: NSView {
                 guard let self, generation == self.favoriteGeneration else { return }
                 self.favoriteEntries = entries
                 for entry in entries {
-                    self.entryCache[LocationURL.serialize(entry.url).lowercased()] = entry
+                    self.entryCache[SidebarFavoritesSupport.canonicalKey(for: entry.url)] = entry
                 }
                 self.rebuildFavoriteNodes()
             }
@@ -1053,7 +1053,7 @@ private final class SidebarPinDropContainer: NSView {
                 self.volumeProbeRunning = false
                 self.externalVolumeEntries = external
                 for entry in volumeEntries + treeRootEntries {
-                    self.entryCache[LocationURL.serialize(entry.url).lowercased()] = entry
+                    self.entryCache[SidebarFavoritesSupport.canonicalKey(for: entry.url)] = entry
                 }
                 self.treeRoots = treeRootEntries.map { self.makeNode($0, kind: .treeFolder) }
                 self.tree.reloadData()
@@ -1543,6 +1543,12 @@ private final class SidebarPinDropContainer: NSView {
             let connected = AppServices.shared?.sftp?.connectionState(for: remoteDest.alias).isConnected == true
             guard connected else { cancelSpring(); return [] }
         }
+        for url in urls {
+            if let remoteSource = LocationURL.sftpPath(from: url) {
+                let connected = AppServices.shared?.sftp?.connectionState(for: remoteSource.alias).isConnected == true
+                guard connected else { cancelSpring(); return [] }
+            }
+        }
         outlineView.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex)
 
         guard let mode = FileDrop.mode(for: urls, into: destURL, operation: info.draggingSourceOperationMask) else {
@@ -1576,11 +1582,12 @@ private final class SidebarPinDropContainer: NSView {
         cancelSpring()
         favoritesOutline.insertionIndex = nil
 
-        // 1. Internal Favorites reorder
+        // 1. Internal Favorites reorder (case-sensitive for sftp:// POSIX paths via LocationURL.sameLocation)
         if let serialized = info.draggingPasteboard.string(forType: Self.favoriteDrag) {
-            guard outlineView === favoritesOutline, item == nil else { return false }
+            guard outlineView === favoritesOutline, item == nil,
+                  let draggedURL = LocationURL.parse(serialized) else { return false }
             let favorites = AppServices.shared.favorites.favorites
-            guard let source = favorites.firstIndex(where: { LocationURL.serialize($0).lowercased() == serialized.lowercased() }) else {
+            guard let source = favorites.firstIndex(where: { LocationURL.sameLocation($0, draggedURL) }) else {
                 return false
             }
             let targetIndex = index >= 0 ? index : favorites.count
@@ -1599,27 +1606,112 @@ private final class SidebarPinDropContainer: NSView {
             return true
         }
 
-        // 3. Drop files onto a target row -> transfer
-        guard let node = item as? SidebarNode, !node.missing, let destination = node.url else { return false }
+        // 3. Drop files onto a target row -> transfer (all SFTP directions + local FileDrop)
+        guard let node = item as? SidebarNode, !node.missing, let rawDestination = node.url else { return false }
+        let destination = LocationURL.normalize(rawDestination)
+        let validItems = urls.filter { url in
+            let source = LocationURL.normalize(url)
+            let parentSame = LocationURL.parent(of: source).map { LocationURL.sameLocation($0, destination) } ?? false
+            return !LocationURL.sameLocation(source, destination)
+                && !LocationURL.isWithin(destination, source)
+                && !parentSame
+        }
+        guard !validItems.isEmpty else { return false }
 
-        if let remoteDest = LocationURL.sftpPath(from: destination),
-           let presentTransfer = UIHooks.presentSftpTransfer,
-           let window = view.window {
-            let localOnly = urls.filter(LocationURL.isLocal(_:))
-            if !localOnly.isEmpty {
-                let request = SftpTransferRequest(
-                    sourceAlias: nil,
-                    sourcePaths: localOnly.map(\.path),
-                    destinationAlias: remoteDest.alias,
-                    destinationDirectory: remoteDest.path,
-                    direction: .upload
-                )
-                presentTransfer(request, window, nil)
+        let localSources = validItems.filter(LocationURL.isLocal(_:))
+        let remoteSources = validItems.compactMap { url -> (url: URL, path: SftpPath)? in
+            LocationURL.sftpPath(from: url).map { (url, $0) }
+        }
+
+        if let presentTransfer = UIHooks.presentSftpTransfer, let window = view.window {
+            if let remoteDest = LocationURL.sftpPath(from: destination) {
+                var dispatched = false
+                if !localSources.isEmpty {
+                    let request = SftpTransferRequest(
+                        sourceAlias: nil,
+                        sourcePaths: localSources.map(\.path),
+                        destinationAlias: remoteDest.alias,
+                        destinationDirectory: remoteDest.path,
+                        direction: .upload
+                    )
+                    presentTransfer(request, window, nil)
+                    dispatched = true
+                }
+                if !remoteSources.isEmpty {
+                    var grouped: [String: (alias: String, items: [(url: URL, path: SftpPath)])] = [:]
+                    var groupOrder: [String] = []
+                    for item in remoteSources {
+                        let key = item.path.alias.lowercased()
+                        if grouped[key] == nil {
+                            grouped[key] = (item.path.alias, [])
+                            groupOrder.append(key)
+                        }
+                        grouped[key]?.items.append(item)
+                    }
+                    for key in groupOrder {
+                        guard let entry = grouped[key] else { continue }
+                        let groupURLs = entry.items.map(\.url)
+                        let groupPaths = entry.items.map(\.path.path)
+                        let sameServer = entry.alias.caseInsensitiveCompare(remoteDest.alias) == .orderedSame
+                        if sameServer {
+                            let mode = FileDrop.mode(for: groupURLs, into: destination, operation: info.draggingSourceOperationMask)
+                            if mode == .copy {
+                                let request = SftpTransferRequest(
+                                    sourceAlias: entry.alias,
+                                    sourcePaths: groupPaths,
+                                    destinationAlias: remoteDest.alias,
+                                    destinationDirectory: remoteDest.path,
+                                    direction: .sameServerCopy
+                                )
+                                presentTransfer(request, window, nil)
+                                dispatched = true
+                            } else if mode == .move {
+                                dispatched = FileDrop.perform(groupURLs, into: destination, operation: .move) || dispatched
+                            }
+                        } else {
+                            let request = SftpTransferRequest(
+                                sourceAlias: entry.alias,
+                                sourcePaths: groupPaths,
+                                destinationAlias: remoteDest.alias,
+                                destinationDirectory: remoteDest.path,
+                                direction: .serverToServer
+                            )
+                            presentTransfer(request, window, nil)
+                            dispatched = true
+                        }
+                    }
+                }
+                if dispatched { return true }
+            } else if !remoteSources.isEmpty {
+                var grouped: [String: (alias: String, paths: [String])] = [:]
+                var groupOrder: [String] = []
+                for item in remoteSources {
+                    let key = item.path.alias.lowercased()
+                    if grouped[key] == nil {
+                        grouped[key] = (item.path.alias, [])
+                        groupOrder.append(key)
+                    }
+                    grouped[key]?.paths.append(item.path.path)
+                }
+                for key in groupOrder {
+                    guard let entry = grouped[key] else { continue }
+                    let request = SftpTransferRequest(
+                        sourceAlias: entry.alias,
+                        sourcePaths: entry.paths,
+                        destinationAlias: nil,
+                        destinationDirectory: destination.standardizedFileURL.path,
+                        direction: .download
+                    )
+                    presentTransfer(request, window, nil)
+                }
+                if !localSources.isEmpty {
+                    _ = FileDrop.perform(localSources, into: destination, operation: info.draggingSourceOperationMask)
+                }
                 return true
             }
         }
 
-        return FileDrop.perform(urls, into: destination, operation: info.draggingSourceOperationMask)
+        return FileDrop.perform(validItems, into: destination, operation: info.draggingSourceOperationMask)
     }
 
     // MARK: - Theme & Language Refresh

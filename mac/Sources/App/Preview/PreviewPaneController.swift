@@ -115,7 +115,7 @@ private final class PreviewDraggableTitleView: NSView {
     private var temporaryPreviewFiles: [URL] = []
 
     // Self-managed floating window fallback when no external coordinator hooks are attached.
-    private weak var floatingController: PreviewDockableWindowController?
+    private var floatingController: PreviewDockableWindowController?
     private var isSelfDetached = false
 
     // Header UI
@@ -996,6 +996,7 @@ private final class PreviewDraggableTitleView: NSView {
         case .remoteTooLarge(let size):
             let limit = Format.bytes(RemotePreviewCache.defaultMaxBytes)
             messageLabel.stringValue = "\(Format.bytes(size)) (>\(limit))"
+            actionButton.title = tr("Download to preview", "다운로드하여 미리보기", "下载并预览", "ダウンロードしてプレビュー")
         case .detached:
             messageLabel.stringValue = uiText("Preview")
             actionButton.title = uiText("Dock preview")
