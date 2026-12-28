@@ -17,6 +17,7 @@ internal sealed class SftpAutoSave : IDisposable
     private bool queued, disposed, paused;
     private int waitingAttempts;
     private SftpEditVersion baseline;
+    private SftpEditVersion? unconfirmed;
     private CancellationTokenSource? active;
 
     internal SftpWorkingCopy Copy { get; }
@@ -112,6 +113,18 @@ internal sealed class SftpAutoSave : IDisposable
         {
             Set(SftpSaveState.Reading);
             if (site.PendingChange != null) { WaitForFile(); return; }
+            if (unconfirmed is { } attempted)
+            {
+                // Resolve before checking the local copy: the user may have reverted to
+                // the pre-save bytes while offline, which is itself a new edit after commit.
+                baseline = await SftpEditStore.ResolvePublishAsync(site, remote, baseline, attempted, token);
+                unconfirmed = null;
+                if (baseline == attempted)
+                {
+                    LastSaved = DateTime.Now;
+                    Published?.Invoke(site);
+                }
+            }
             SftpEditVersion version;
             FileStream? snapshot;
             try { (version, snapshot) = await Copy.PrepareAsync(baseline, token); }
@@ -138,6 +151,12 @@ internal sealed class SftpAutoSave : IDisposable
             {
                 Set(SftpSaveState.Uploading);
                 await FileOperations.RunServerChangeAsync(() => SftpEditStore.SaveAsync(site, remote, baseline, source, version, token, progress));
+            }
+            catch (SftpPublishUnconfirmedException)
+            {
+                unconfirmed = version;
+                Set(site.IsConnected ? SftpSaveState.Failed : SftpSaveState.Offline);
+                return;
             }
             finally { site.PendingChange = null; }
             baseline = version;

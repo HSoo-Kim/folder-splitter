@@ -9,7 +9,7 @@ internal static class BulkRename
     internal sealed record Plan(string Path, string OldName, string NewName, string? Problem);
 
     internal static IReadOnlyList<Plan> Build(IReadOnlyList<string> paths, string find, string replace, bool regex, bool matchCase,
-        string pattern, int start, int digits, Func<string, bool>? exists = null)
+        string pattern, int start, int digits, Func<string, bool>? exists = null, Func<Regex, string, string, string>? regexReplace = null)
     {
         exists ??= path => File.Exists(path) || Directory.Exists(path);
         Regex? expression = null;
@@ -22,24 +22,39 @@ internal static class BulkRename
         var plans = new List<Plan>();
         var invalid = Path.GetInvalidFileNameChars();
         int number = start;
-        foreach (string path in paths)
+        try
         {
-            string trimmed = path.TrimEnd('\\');
-            string oldName = Path.GetFileName(trimmed);
-            bool folder = Directory.Exists(trimmed);
-            string extension = folder ? "" : Path.GetExtension(oldName);
-            string stem = oldName[..^extension.Length];
-            string replaced = find.Length == 0 || patternError is not null ? stem
-                : expression is not null ? expression.Replace(stem, replace)
-                : stem.Replace(find, replace, matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
-            string formatted = (string.IsNullOrEmpty(pattern) ? "{name}" : pattern)
-                .Replace("{name}", replaced).Replace("{n}", number.ToString().PadLeft(Math.Clamp(digits, 1, 9), '0'));
-            number++;
-            string newName = (formatted + extension).Trim();
-            string? problem = patternError is not null ? "pattern"
-                : newName.Length == 0 || newName.Trim('.').Length == 0 ? "empty"
-                : newName.IndexOfAny(invalid) >= 0 ? "invalid" : null;
-            plans.Add(new Plan(trimmed, oldName, newName, problem));
+            foreach (string path in paths)
+            {
+                string trimmed = path.TrimEnd('\\');
+                string oldName = Path.GetFileName(trimmed);
+                bool folder = Directory.Exists(trimmed);
+                string extension = folder ? "" : Path.GetExtension(oldName);
+                string stem = oldName[..^extension.Length];
+                string replaced = find.Length == 0 || patternError is not null ? stem
+                    : expression is not null ? (regexReplace is null ? expression.Replace(stem, replace) : regexReplace(expression, stem, replace))
+                    : stem.Replace(find, replace, matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                string formatted = (string.IsNullOrEmpty(pattern) ? "{name}" : pattern)
+                    .Replace("{name}", replaced).Replace("{n}", number.ToString().PadLeft(Math.Clamp(digits, 1, 9), '0'));
+                number++;
+                string newName = (formatted + extension).Trim();
+                string? problem = patternError is not null ? "pattern"
+                    : newName.Length == 0 || newName.Trim('.').Length == 0 ? "empty"
+                    : newName.IndexOfAny(invalid) >= 0 ? "invalid" : null;
+                plans.Add(new Plan(trimmed, oldName, newName, problem));
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Discard the partial preview and stop running this expression on the remaining names.
+            plans.Clear();
+            foreach (string path in paths)
+            {
+                string trimmed = path.TrimEnd('\\');
+                string name = Path.GetFileName(trimmed);
+                plans.Add(new Plan(trimmed, name, name, "timeout"));
+            }
+            return plans;
         }
         // Two items may not end with one name, and a new name may not take an existing item's name.
         var taken = plans.Where(plan => plan.Problem is null)

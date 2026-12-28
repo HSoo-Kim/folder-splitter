@@ -86,30 +86,46 @@ internal static class UpdateChecker
 internal static class UpdateInstaller
 {
     private static readonly HttpClient Http = CreateClient();
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(5);
 
     private static HttpClient CreateClient()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("FolderSplitter/" + UpdateChecker.Current);
         return http;
     }
 
-    public static Task<Stream> DownloadAsync(Uri url, CancellationToken token) => DownloadAsync(url, token, null);
+    public static Task<Stream> DownloadAsync(Uri url, CancellationToken token) =>
+        DownloadAsync(Http, url, token, DownloadTimeout);
 
-    public static async Task<Stream> DownloadAsync(Uri url, CancellationToken token, IProgress<UpdateProgress>? progress)
+    internal static async Task<Stream> DownloadAsync(HttpClient http, Uri url, CancellationToken token, TimeSpan timeout)
     {
-        var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        // HttpClient's timeout stops at the headers with ResponseHeadersRead. Keep one deadline through the body.
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        HttpResponseMessage? response = null;
         try
         {
+            deadline.CancelAfter(timeout);
+            response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            return new DownloadStream(stream, response, progress);
+            var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+            return new DownloadStream(stream, response, deadline, token);
         }
-        catch { response.Dispose(); throw; }
+        catch (Exception error)
+        {
+            bool timedOut = error is OperationCanceledException && deadline.IsCancellationRequested && !token.IsCancellationRequested;
+            deadline.Dispose();
+            response?.Dispose();
+            if (timedOut) throw DownloadTimedOut(error);
+            throw;
+        }
     }
 
-    // The response owns the HTTP connection; its content length remains available even for a non-seekable stream.
-    private sealed class DownloadStream(Stream source, HttpResponseMessage response, IProgress<UpdateProgress>? progress) : Stream
+    private static HttpRequestException DownloadTimedOut(Exception error) => new("The update download timed out.", error);
+
+    // The response owns the stream and connection; its content length is available even for a non-seekable stream.
+    private sealed class DownloadStream(Stream source, HttpResponseMessage response,
+        CancellationTokenSource deadline, CancellationToken callerToken) : Stream
     {
         internal long? TotalBytes => response.Content.Headers.ContentLength;
         private long received;
@@ -120,21 +136,30 @@ internal static class UpdateInstaller
         public override long Position { get => received; set => throw new NotSupportedException(); }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            int count = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            received += count;
-            progress?.Report(new(UpdateStage.Downloading, received, TotalBytes));
-            return count;
+            using var readCancellation = cancellationToken.CanBeCanceled && cancellationToken != callerToken
+                ? CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken) : null;
+            CancellationToken token = readCancellation?.Token ?? deadline.Token;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                int count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                received += count;
+                return count;
+            }
+            catch (OperationCanceledException error) when (deadline.IsCancellationRequested
+                && !callerToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw DownloadTimedOut(error);
+            }
         }
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            int read = source.Read(buffer, offset, count);
-            received += read;
-            progress?.Report(new(UpdateStage.Downloading, received, TotalBytes));
-            return read;
-        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { source.Dispose(); response.Dispose(); }
+            if (disposing) { deadline.Dispose(); response.Dispose(); }
             base.Dispose(disposing);
         }
         public override void Flush() => throw new NotSupportedException();

@@ -6,6 +6,7 @@ using Renci.SshNet.Sftp;
 namespace QuadExplorer;
 
 internal sealed class SftpEditConflictException(string message, Exception? inner = null) : IOException(message, inner);
+internal sealed class SftpPublishUnconfirmedException(Exception cause) : IOException("The server did not confirm the save.", cause);
 
 internal readonly record struct SftpEditVersion(long Length, string Sha256);
 
@@ -131,7 +132,14 @@ internal static class SftpEditStore
                 if (InspectRegularFile(c, site.Root, tempPath) != staged)
                     throw new IOException("The staged temporary file changed before publish.");
                 EnsureConnected(site, c, ct);
-                c.RenameFile(tempPath, path, isPosix: true); // Never fall back to delete + rename.
+                try { c.RenameFile(tempPath, path, isPosix: true); } // Never fall back to delete + rename.
+                catch (Exception error) when (error is SshConnectionException or SshOperationTimeoutException
+                    or System.Net.Sockets.SocketException or IOException or ObjectDisposedException or TimeoutException
+                    or OperationCanceledException || error is SshException && !c.IsConnected)
+                {
+                    // The server may have committed the rename before the connection dropped.
+                    throw new SftpPublishUnconfirmedException(error);
+                }
                 ownsTemp = false;
                 return 0;
             }, ct).ConfigureAwait(false);
@@ -221,15 +229,25 @@ internal static class SftpEditStore
         finally { await SftpTransfer.CleanupRemoteStreamAsync(site, stream).ConfigureAwait(false); }
     }
 
-    private static void VerifyOriginalRemote(SftpSite site, SftpClient c, string path, SftpEditVersion expected,
-        byte[]? buffer, Action<long> report, CancellationToken ct)
+    internal static Task<SftpEditVersion> ResolvePublishAsync(SftpSite site, string path, SftpEditVersion original,
+        SftpEditVersion attempted, CancellationToken token) =>
+        site.UseAsync(c => VerifyOriginalRemote(site, c, path, original, null, _ => { }, token, attempted), token);
+
+    private static SftpEditVersion VerifyOriginalRemote(SftpSite site, SftpClient c, string path, SftpEditVersion expected,
+        byte[]? buffer, Action<long> report, CancellationToken ct, SftpEditVersion? attempted = null)
     {
         var before = InspectRegularFile(c, site.Root, path, conflictOnMissing: true);
-        if (before.Size != expected.Length) throw new SftpEditConflictException("The remote file has changed.");
-        string digest = site.TryServerHash(path, ct) ?? ReadOriginalHash(site, c, path, expected.Length, buffer, report, ct);
-        EnsureConnected(site, c, ct);
-        if (digest != expected.Sha256 || InspectRegularFile(c, site.Root, path, conflictOnMissing: true) != before)
+        if (before.Size != expected.Length && before.Size != attempted?.Length)
             throw new SftpEditConflictException("The remote file has changed.");
+        // On reconnect no staged file has verified that the exec channel sees the same
+        // filesystem. Read through SFTP until the next normal save verifies its stage.
+        string? digest = attempted == null ? site.TryServerHash(path, ct) : null;
+        digest ??= ReadOriginalHash(site, c, path, before.Size, buffer, report, ct);
+        EnsureConnected(site, c, ct);
+        var actual = new SftpEditVersion(before.Size, digest);
+        if ((actual != expected && actual != attempted) || InspectRegularFile(c, site.Root, path, conflictOnMissing: true) != before)
+            throw new SftpEditConflictException("The remote file has changed.");
+        return actual;
     }
 
     private static string ReadOriginalHash(SftpSite site, SftpClient c, string path, long length,

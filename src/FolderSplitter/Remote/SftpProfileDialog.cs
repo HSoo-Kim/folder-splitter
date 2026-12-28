@@ -34,6 +34,7 @@ internal sealed class SftpProfileDialog : Form
     private readonly CheckBox? rotatePin;
     private readonly TextBox? newPin;
     private readonly Label passwordNoteLabel;
+    private readonly CheckBox? forgetSecret;
     private readonly Label errorLabel;
     private readonly Button saveButton;
     private SftpProfile? result;
@@ -43,17 +44,28 @@ internal sealed class SftpProfileDialog : Form
 
     internal sealed record OpenSshHostEntry(string Alias, string Host, int Port, string User, string IdentityFile);
 
-    internal static SftpProfile? Edit(IWin32Window owner, UiText text, SftpProfile? current, IReadOnlyList<SftpProfile> profiles)
+    internal static SftpProfile? Edit(IWin32Window owner, UiText text, SftpProfile? current, SftpWorkspace workspace)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(profiles);
+        ArgumentNullException.ThrowIfNull(workspace);
 
-        using var dialog = new SftpProfileDialog(owner, text, current, profiles);
-        return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.result : null;
+        bool? saved = false;
+        if (current != null) saved = workspace.Credentials.TryHasSaved(current, out bool present) ? present : null;
+        using var dialog = new SftpProfileDialog(owner, text, current, workspace.Profiles, saved);
+        if (dialog.ShowDialog(owner) != DialogResult.OK || dialog.result is not { } result) return null;
+        // Changed identities are cleared by the workspace, after a key rotation has succeeded.
+        if (dialog.forgetSecret?.Checked == true && current != null && workspace.Credentials.SameLogin(current, result)
+            && !workspace.Credentials.TryDelete(current))
+        {
+            MessageBox.Show(owner, text.T("Could not remove the saved sign-in from Windows Credential Manager."),
+                text.T("SFTP servers"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
+        }
+        return result;
     }
 
-    private SftpProfileDialog(IWin32Window owner, UiText text, SftpProfile? current, IReadOnlyList<SftpProfile> profiles)
+    private SftpProfileDialog(IWin32Window owner, UiText text, SftpProfile? current, IReadOnlyList<SftpProfile> profiles, bool? saved)
     {
         ownerControl = owner as Control;
         this.text = text;
@@ -249,11 +261,15 @@ internal sealed class SftpProfileDialog : Form
         userBox.PlaceholderText = text.T("Example: {0}", "user");
         startPathBox.PlaceholderText = text.T("Home folder (default)");
 
-        // Password notice (no secrets stored)
         passwordNoteLabel = new Label
         {
             Name = "SftpPasswordNote",
-            Text = text.T("Passwords are never saved; you will be asked when connecting."),
+            Text = text.T(saved switch
+            {
+                true => "Sign-in saved in Windows Credential Manager.",
+                false => "You can choose to remember your sign-in when connecting.",
+                null => "Windows Credential Manager is unavailable. Enter your sign-in details for this connection."
+            }),
             AutoSize = true,
             ForeColor = Theme.Muted,
             Margin = new Padding(0, 2, 0, 6),
@@ -262,6 +278,20 @@ internal sealed class SftpProfileDialog : Form
         layout.Controls.Add(passwordNoteLabel, 1, row);
         layout.SetColumnSpan(passwordNoteLabel, 2);
         row++;
+        if (saved == true)
+        {
+            forgetSecret = new CheckBox
+            {
+                Name = "SftpForgetSecret",
+                Text = text.T("Forget saved sign-in"),
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 6),
+                UseMnemonic = false
+            };
+            layout.Controls.Add(forgetSecret, 1, row);
+            layout.SetColumnSpan(forgetSecret, 2);
+            row++;
+        }
 
         // File-name search toggle and optional multi-folder scope (default off, local name/path cache after connecting)
         string indexHintText = text.T("Caches file names and paths on this PC after connecting, not file contents.");
@@ -541,6 +571,7 @@ internal sealed class SftpProfileDialog : Form
         if (rotatePin is not null)
             rotatePin.MaximumSize = new Size(wrap, 0);
         passwordNoteLabel.MaximumSize = new Size(wrap, 0);
+        if (forgetSecret != null) forgetSecret.MaximumSize = new Size(wrap, 0);
         errorLabel.MaximumSize = new Size(errorWrap, 0);
     }
 

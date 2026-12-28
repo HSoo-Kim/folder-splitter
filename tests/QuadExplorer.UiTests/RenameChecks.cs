@@ -94,8 +94,12 @@ internal static partial class Program
         if (start == "f2") await RenameKey(list, Keys.F2);
         else if (start == "button")
         {
-            Descendants(pane).OfType<ToolStrip>().SelectMany(strip => strip.Items.Cast<ToolStripItem>())
-                .Single(item => item.AccessibleName == $"Pane {pane.PaneNumber} Rename").PerformClick();
+            var button = Descendants(pane).OfType<ToolStrip>().SelectMany(strip => strip.Items.Cast<ToolStripItem>())
+                .Single(item => item.AccessibleName == $"Pane {pane.PaneNumber} Rename");
+            // DefView can report the selected item before its selection notification
+            // reaches the command bar. PerformClick on a disabled item does nothing.
+            await RenameWait(() => button.Enabled && Selected(), "waiting for Rename on " + Path.GetFileName(path));
+            button.PerformClick();
         }
         else if (start == "menu") await RenameMenu(host);
         else
@@ -227,7 +231,7 @@ internal static partial class Program
             pane.CreateGroup(pane.ActiveTab!);
             string path = Path.Combine(fixture, "second-window-grouped.txt");
             File.WriteAllText(path, "Grouped peer rename.");
-            pane.ActiveView!.RefreshFolder();
+            await NativeAppearanceIdle(pane.ActiveView!.RefreshFolder);
             await RenameWait(() => ListedPaths(pane.ActiveView!).Contains(path), "grouped peer enumeration");
             await RenameOne(peer, pane, path, "button", clickCommit: false);
             await RenameKeyboardScenario(peer, pane, fixture);
@@ -343,11 +347,19 @@ internal static partial class Program
         int position = -1;
         Exception? error = null;
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var dismissal = new System.Windows.Forms.Timer { Interval = 3000 };
+        dismissal.Tick += (_, _) =>
+        {
+            dismissal.Stop();
+            if (!closed.Task.IsCompleted && SendMessage(popup, 0x01E1, 0, 0) != 0)
+                NftPostMenuKey(popup, 0x1B);
+        };
         ShortcutWinEvent callback = (_, eventId, window, _, _, _, _) =>
         {
-            if (eventId == 7 && window == popup) { closed.TrySetResult(); return; }
+            if (eventId == 7 && window == popup) { dismissal.Stop(); closed.TrySetResult(); return; }
             if (eventId != 6 || popup != 0) return;
             popup = window;
+            dismissal.Start();
             nint menu = SendMessage(window, 0x01E1, 0, 0);
             for (int i = 0; i < NftGetMenuItemCount(menu); i++)
             {
@@ -366,9 +378,6 @@ internal static partial class Program
         };
         nint hook = ShortcutSetWinEventHook(6, 7, 0, callback, (uint)Environment.ProcessId, 0, 0);
         if (hook == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        using var dismissal = new System.Windows.Forms.Timer { Interval = 3000 };
-        dismissal.Tick += (_, _) => { dismissal.Stop(); if (popup != 0) NftPostMenuKey(popup, 0x1B); };
-        dismissal.Start();
         try
         {
             PostMessage(list, 0x007B, list, -1);

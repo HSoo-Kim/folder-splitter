@@ -10,11 +10,13 @@ internal sealed class SftpCatalogPoller
 {
     private const int MaxStatsPerTick = 64, MaxListsPerTick = 16, MaxRepairListsPerTick = 6;
     private const int HugeDirThreshold = 10_000, HugeDirRepairIntervalMs = 60_000;
+    private const int RetryIntervalMs = 30_000;
     private readonly SftpSite site;
     private readonly HashSet<string> roots;
     private readonly Dictionary<string, DirState> dirs = new(StringComparer.Ordinal);
     private readonly Queue<DirState> rotation = new(), repair = new(), discovery = new();
     private long nextRotation;
+    internal int RevokedListings { get; private set; }
 
     private sealed class DirState(string path, int depth)
     {
@@ -23,6 +25,7 @@ internal sealed class SftpCatalogPoller
         internal IndexDirectory[]? Blocks;
         internal DateTime? LastWriteUtc;
         internal long RetryAt, RepairAt;
+        internal bool ListingRevoked;
     }
 
     internal SftpCatalogPoller(SftpSite site, string[] roots, SftpCatalogSnapshot baseline)
@@ -133,6 +136,7 @@ internal sealed class SftpCatalogPoller
                     return true;
                 }, token).ConfigureAwait(false);
                 Flush();
+                ClearRevocation(dir);
                 dir.LastWriteUtc = attrs.LastWriteTimeUtc;
                 dir.RepairAt = blocks.Sum(b => b.Count) >= HugeDirThreshold ? now + HugeDirRepairIntervalMs : 0;
                 if (dir.Blocks != null && dir.Blocks.Select(b => b.Packed).SequenceEqual(blocks.Select(b => b.Packed))) return;
@@ -145,10 +149,21 @@ internal sealed class SftpCatalogPoller
                 changes[path] = dir.Blocks = blocks.ToArray();
             }
             catch (SftpPathNotFoundException) when (site.IsConnected) { Remove(path); }
+            catch (SftpPermissionDeniedException) when (site.IsConnected)
+            {
+                dir.RetryAt = now + RetryIntervalMs;
+                // Withdraw a formerly readable listing without losing its place in the retry rotation.
+                if (dir.Blocks != null)
+                {
+                    dir.ListingRevoked = true;
+                    RevokedListings++;
+                    ClearListing(dir);
+                }
+            }
             catch (Exception ex) when (site.IsConnected && (ex is UnauthorizedAccessException ||
                 ex is SshException and not SshConnectionException and not SshOperationTimeoutException))
             {
-                dir.RetryAt = now + 30_000;
+                dir.RetryAt = now + RetryIntervalMs;
             }
         }
 
@@ -156,11 +171,25 @@ internal sealed class SftpCatalogPoller
         {
             if (!dirs.TryGetValue(path, out var state)) return;
             if (!roots.Contains(path)) dirs.Remove(path);
+            ClearRevocation(state);
+            ClearListing(state);
+        }
+
+        void ClearListing(DirState state)
+        {
             if (state.Blocks == null) return;
             foreach (string child in ChildPaths(state.Blocks))
                 if (!roots.Contains(child)) Remove(child);
             state.Blocks = null;
-            changes[path] = null;
+            changes[state.Path] = null;
+        }
+
+        void ClearRevocation(DirState state)
+        {
+            if (!state.ListingRevoked) return;
+            state.ListingRevoked = false;
+            state.RetryAt = 0;
+            RevokedListings--;
         }
     }
 

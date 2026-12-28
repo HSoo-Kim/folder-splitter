@@ -497,7 +497,8 @@ internal static class Program
     private static void MissingFile()
     {
         var path = FilePath("missing", "uncreated", "session.json");
-        var state = SessionStore.Load(path, out var warning);
+        var state = SessionStore.Load(path, out var warning, out bool protectOriginal);
+        Equal(false, protectOriginal);
         HasWarning(warning);
         Equal(4, state.Panes.Count);
         Equal(false, File.Exists(path));
@@ -511,8 +512,9 @@ internal static class Program
         {
             File.WriteAllText(path, content);
             var original = File.ReadAllBytes(path);
-            var state = SessionStore.Load(path, out var warning);
+            var state = SessionStore.Load(path, out var warning, out bool protectOriginal);
             HasWarning(warning);
+            Equal(true, protectOriginal);
             Equal(4, state.Panes.Count);
             Sequence(original, File.ReadAllBytes(path));
         }
@@ -522,7 +524,8 @@ internal static class Program
     {
         var path = FilePath("inaccessible", "session.json");
         Directory.CreateDirectory(path);
-        var state = SessionStore.Load(path, out var warning);
+        var state = SessionStore.Load(path, out var warning, out bool protectOriginal);
+        Equal(true, protectOriginal);
         HasWarning(warning);
         Equal(4, state.Panes.Count);
         Equal(true, Directory.Exists(path));

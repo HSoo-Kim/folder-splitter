@@ -4,25 +4,39 @@ namespace QuadExplorer;
 // size or modified time differ. Subfolders are compared by name only.
 internal static class FolderComparison
 {
+    internal const int ScanLimit = 20_000;
     internal enum Kind { OnlyLeft, OnlyRight, LeftNewer, RightNewer, SizeDiffers, Different, Same }
 
     internal sealed record Entry(string Name, Kind Kind, FileSystemInfo? Left, FileSystemInfo? Right);
+    internal sealed record Result(IReadOnlyList<Entry> Entries, bool Truncated);
 
-    internal static IReadOnlyList<Entry> Compare(string left, string right, int limit = 20_000)
+    internal static Result Compare(string left, string right, int limit = ScanLimit)
     {
         var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0, RecurseSubdirectories = false };
-        Dictionary<string, FileSystemInfo> Read(string folder) => new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
-            .Take(limit).ToDictionary(info => info.Name, StringComparer.OrdinalIgnoreCase);
-        var a = Read(left);
-        var b = Read(right);
+        Dictionary<string, FileSystemInfo> Read(string folder, out bool truncated)
+        {
+            var items = new Dictionary<string, FileSystemInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options))
+            {
+                // Read one extra entry to distinguish reaching the cap from exceeding it.
+                if (items.Count >= limit) { truncated = true; return items; }
+                items.Add(info.Name, info);
+            }
+            truncated = false;
+            return items;
+        }
+        var a = Read(left, out bool leftTruncated);
+        var b = Read(right, out bool rightTruncated);
         var entries = new List<Entry>();
         foreach (var name in a.Keys.Union(b.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase))
         {
             a.TryGetValue(name, out var l);
             b.TryGetValue(name, out var r);
+            // A missing entry is only known to be absent if its folder was scanned completely.
+            if ((l is null && leftTruncated) || (r is null && rightTruncated)) continue;
             entries.Add(new Entry(l?.Name ?? r!.Name, Classify(l, r), l, r));
         }
-        return entries;
+        return new Result(entries, leftTruncated || rightTruncated);
     }
 
     internal static Kind Classify(FileSystemInfo? left, FileSystemInfo? right)
@@ -40,25 +54,29 @@ internal static class FolderComparison
 // Shows the comparison and selects the differing items in either pane.
 internal sealed class CompareDialog : Form
 {
+    private const int DisplayLimit = 5_000;
     private readonly UiText text;
-    private readonly string left, right;
-    private readonly int leftPane, rightPane;
+    private readonly int leftPane, rightPane, scanLimit, displayLimit;
     private readonly ListView list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, AccessibleName = "Comparison" };
     private readonly CheckBox showSame = new() { AutoSize = true };
-    private readonly Label summary = new() { AutoSize = true, Margin = new Padding(0, 8, 12, 0) };
+    private readonly Label summary = new() { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(10, 4, 10, 0) };
     private readonly Button selectLeft, selectRight;
+    private FolderComparison.Result? result;
+    private string? loadError;
+    private int differingCount;
+    private bool selectionInvalidated;
 
-    internal IReadOnlyList<FolderComparison.Entry> Entries { get; private set; } = [];
     internal Task Loading { get; }
 
     internal CompareDialog(string left, int leftPane, string right, int rightPane, UiText text,
-        Action<IReadOnlyList<string>> selectInLeft, Action<IReadOnlyList<string>> selectInRight)
+        Func<IReadOnlyList<string>, bool> selectInLeft, Func<IReadOnlyList<string>, bool> selectInRight,
+        int scanLimit = FolderComparison.ScanLimit, int displayLimit = DisplayLimit)
     {
         this.text = text;
-        this.left = left;
-        this.right = right;
         this.leftPane = leftPane;
         this.rightPane = rightPane;
+        this.scanLimit = scanLimit;
+        this.displayLimit = displayLimit;
         Text = text.T("Compare panes");
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -79,46 +97,68 @@ internal sealed class CompareDialog : Form
         showSame.CheckedChanged += (_, _) => Fill();
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10, 6, 10, 10) };
         var close = Theme.Button(text.T("Close"), "Close", Close, 90);
-        selectRight = Theme.Button(text.T("Select in pane {0}", rightPane), "Select in right pane", () => selectInRight(Differing(right: true)), 150);
-        selectLeft = Theme.Button(text.T("Select in pane {0}", leftPane), "Select in left pane", () => selectInLeft(Differing(right: false)), 150);
+        selectRight = Theme.Button(text.T("Select in pane {0}", rightPane), "Select in right pane", () => SelectDifferences(true, selectInRight), 150);
+        selectLeft = Theme.Button(text.T("Select in pane {0}", leftPane), "Select in left pane", () => SelectDifferences(false, selectInLeft), 150);
         foreach (var button in new[] { close, selectRight, selectLeft }) { button.Dock = DockStyle.None; button.AutoSize = true; buttons.Controls.Add(button); }
         buttons.Controls.Add(showSame);
-        buttons.Controls.Add(summary);
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 0) };
         body.Controls.Add(list);
         Controls.Add(body);
+        Controls.Add(summary);
         Controls.Add(buttons);
         Controls.Add(top);
         CancelButton = close;
+        ClientSizeChanged += (_, _) => summary.MaximumSize = new Size(ClientSize.Width, 0);
+        summary.MaximumSize = new Size(ClientSize.Width, 0);
         Theme.Apply(this);
-        summary.Text = text.T("Comparing...");
+        UpdateSummary();
         selectLeft.Enabled = selectRight.Enabled = false;
-        Loading = LoadAsync();
+        Loading = LoadAsync(left, right);
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(string left, string right)
     {
-        try { Entries = await Task.Run(() => FolderComparison.Compare(left, right)); }
+        try { result = await Task.Run(() => FolderComparison.Compare(left, right, scanLimit)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            summary.Text = error.Message;
+            loadError = error.Message;
+            if (!IsDisposed) UpdateSummary();
             return;
         }
-        if (!IsDisposed) Fill();
+        if (IsDisposed) return;
+        differingCount = result.Entries.Count(entry => entry.Kind != FolderComparison.Kind.Same);
+        Fill();
     }
 
-    // Items to select on one side: those missing from or different on the other side.
-    internal IReadOnlyList<string> Differing(bool right) => Entries
-        .Where(entry => entry.Kind != FolderComparison.Kind.Same && (right ? entry.Right : entry.Left) is not null)
-        .Select(entry => (right ? entry.Right : entry.Left)!.FullName).ToList();
+    internal void InvalidateSelection()
+    {
+        if (selectionInvalidated) return;
+        selectionInvalidated = true;
+        selectLeft.Enabled = selectRight.Enabled = false;
+        UpdateSummary();
+    }
+
+    private void SelectDifferences(bool right, Func<IReadOnlyList<string>, bool> select)
+    {
+        if (selectionInvalidated) return;
+        var paths = new List<string>();
+        for (int i = 0; i < list.Items.Count; i++)
+        {
+            if (list.Items[i].Tag is FolderComparison.Entry entry && (right ? entry.Right : entry.Left) is { } info)
+                paths.Add(info.FullName);
+        }
+        if (paths.Count > 0 && !select(paths)) InvalidateSelection();
+    }
 
     private void Fill()
     {
+        if (result is null) return;
+        bool canSelectLeft = false, canSelectRight = false;
         list.BeginUpdate();
         list.Items.Clear();
-        foreach (var entry in Entries.Where(entry => showSame.Checked || entry.Kind != FolderComparison.Kind.Same).Take(5000))
+        foreach (var entry in result.Entries.Where(entry => showSame.Checked || entry.Kind != FolderComparison.Kind.Same).Take(displayLimit))
         {
-            string result = entry.Kind switch
+            string description = entry.Kind switch
             {
                 FolderComparison.Kind.OnlyLeft => text.T("Only in pane {0}", leftPane),
                 FolderComparison.Kind.OnlyRight => text.T("Only in pane {0}", rightPane),
@@ -128,14 +168,35 @@ internal sealed class CompareDialog : Form
                 FolderComparison.Kind.Different => text.T("Folder on one side, file on the other"),
                 _ => text.T("Same")
             };
-            var item = new ListViewItem([entry.Name, Describe(entry.Left), Describe(entry.Right), result]);
+            var item = new ListViewItem([entry.Name, Describe(entry.Left), Describe(entry.Right), description]);
+            if (entry.Kind != FolderComparison.Kind.Same)
+            {
+                item.Tag = entry;
+                canSelectLeft |= entry.Left is not null;
+                canSelectRight |= entry.Right is not null;
+            }
             list.Items.Add(item);
         }
         list.EndUpdate();
-        int different = Entries.Count(entry => entry.Kind != FolderComparison.Kind.Same);
-        summary.Text = text.T("{0} of {1} items differ", different, Entries.Count);
-        selectLeft.Enabled = Differing(false).Count > 0;
-        selectRight.Enabled = Differing(true).Count > 0;
+        selectLeft.Enabled = !selectionInvalidated && canSelectLeft;
+        selectRight.Enabled = !selectionInvalidated && canSelectRight;
+        UpdateSummary();
+    }
+
+    private void UpdateSummary()
+    {
+        string message = loadError ?? text.T("Comparing...");
+        if (result is not null)
+        {
+            message = text.T("{0} of {1} items differ", differingCount, result.Entries.Count);
+            if (result.Truncated)
+                message = text.T("Scan limited to {0:N0} items per folder. Unverified results are omitted.", scanLimit) + "\n" + message;
+            int matching = showSame.Checked ? result.Entries.Count : differingCount;
+            if (list.Items.Count < matching)
+                message += "\n" + text.T("Showing {0:N0} of {1:N0} results. Only displayed differences can be selected.", list.Items.Count, matching);
+        }
+        if (selectionInvalidated) message += "\n" + text.T("A pane has changed since this comparison. Compare the panes again.");
+        summary.Text = message;
     }
 
     private string Describe(FileSystemInfo? info) => info switch

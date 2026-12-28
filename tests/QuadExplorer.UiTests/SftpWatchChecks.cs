@@ -95,6 +95,15 @@ internal static partial class Program
             string nestedFileName = $"자료 보고 {tag}.csv";
             string nestedDiskA = Directory.CreateDirectory(Path.Join(diskA, nestedDirName)).FullName;
             File.WriteAllText(Path.Join(nestedDiskA, nestedFileName), "nested");
+            string deepDirName = $"deeper-{tag}";
+            string staleName = $"stale-{tag}.txt";
+            string deepDiskA = Directory.CreateDirectory(Path.Join(nestedDiskA, deepDirName)).FullName;
+            File.WriteAllText(Path.Join(deepDiskA, staleName), "stale");
+
+            string siblingDirName = $"sibling-{tag}";
+            string siblingFileName = $"readable-{tag}.txt";
+            string siblingDiskB = Directory.CreateDirectory(Path.Join(diskB, siblingDirName)).FullName;
+            File.WriteAllText(Path.Join(siblingDiskB, siblingFileName), "readable");
 
             catalog.Start(site);
             bool built = await WaitUntilAsync(() => !catalog.IsBuilding(watchAlias));
@@ -102,6 +111,7 @@ internal static partial class Program
                 && HasExact(seedName, $"{rootA}/{seedName}", isDirectory: false)
                 && HasExact($"\"{nestedDirName}\"", $"{rootA}/{nestedDirName}", isDirectory: true)
                 && HasExact($"\"{nestedFileName}\"", $"{rootA}/{nestedDirName}/{nestedFileName}", isDirectory: false)
+                && HasExact(siblingFileName, $"{rootB}/{siblingDirName}/{siblingFileName}", isDirectory: false)
                 && Absent("train.py") && Absent("outside.txt"),
                 $"Watch catalog finishes initial build for both dedicated roots without exposing sibling fixtures ({Diag()})");
 
@@ -128,16 +138,43 @@ internal static partial class Program
 
             string nestedDiskB = Path.Join(diskB, nestedDirName);
             Directory.Move(nestedDiskA, nestedDiskB);
+            string nestedPathB = $"{rootB}/{nestedDirName}";
 
             bool moved = await WaitUntilAsync(() =>
                 Absent($"\"{unicodeOrigName}\"")
                 && HasExact($"\"{unicodeRenamedName}\"", $"{rootA}/{unicodeRenamedName}", isDirectory: false)
-                && HasExact($"\"{nestedDirName}\"", $"{rootB}/{nestedDirName}", isDirectory: true)
-                && HasExact($"\"{nestedFileName}\"", $"{rootB}/{nestedDirName}/{nestedFileName}", isDirectory: false)
+                && HasExact($"\"{nestedDirName}\"", nestedPathB, isDirectory: true)
+                && HasExact($"\"{nestedFileName}\"", $"{nestedPathB}/{nestedFileName}", isDirectory: false)
+                && HasExact(staleName, $"{nestedPathB}/{deepDirName}/{staleName}", isDirectory: false)
                 && Absent($"\"{rootAName}/{nestedDirName}\"")
                 && Absent($"\"{rootAName}/{nestedDirName}/{nestedFileName}\""));
             Check(moved && catalog.Error(watchAlias) == null,
                 $"Watcher picks up external Unicode/space rename and cross-root nested folder move without stale paths ({Diag()})");
+
+            // Inject permission denial for the listing only; the readable parent still names the folder.
+            string denyMarker = Path.Join(nestedDiskB, ".qa-deny-listing");
+            File.WriteAllText(denyMarker, "");
+            catalog.CheckFolder(site, nestedPathB, changed: true);
+            bool denied = await WaitUntilAsync(() =>
+                catalog.Status(watchAlias).Gaps is { Skipped: 1, Limited: false }
+                && Absent($"\"{nestedFileName}\"") && Absent(deepDirName) && Absent(staleName));
+            Check(denied && catalog.Status(watchAlias).Failure == null
+                && HasExact($"\"{nestedDirName}\"", nestedPathB, isDirectory: true)
+                && HasExact(siblingFileName, $"{rootB}/{siblingDirName}/{siblingFileName}", isDirectory: false)
+                && HasExact(seedName, $"{rootA}/{seedName}", isDirectory: false),
+                $"Permission denial withdraws just the unreadable subtree and reports one skip ({Diag()})");
+
+            string freshName = $"fresh-{tag}.txt";
+            string deepDiskB = Path.Join(nestedDiskB, deepDirName);
+            File.Move(Path.Join(deepDiskB, staleName), Path.Join(deepDiskB, freshName));
+            File.Delete(denyMarker);
+            catalog.CheckFolder(site, nestedPathB, changed: true);
+            bool restored = await WaitUntilAsync(() =>
+                catalog.Status(watchAlias).Gaps == null
+                && HasExact($"\"{nestedFileName}\"", $"{nestedPathB}/{nestedFileName}", isDirectory: false)
+                && HasExact(freshName, $"{nestedPathB}/{deepDirName}/{freshName}", isDirectory: false));
+            Check(restored && Absent(staleName) && catalog.Error(watchAlias) == null,
+                $"Urgent retry after access returns publishes fresh descendants and clears the skip ({Diag()})");
 
             // Externally delete the renamed file and moved nested subtree.
             File.Delete(unicodeRenamedDisk);

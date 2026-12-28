@@ -3,6 +3,57 @@ using QuadExplorer;
 
 internal static partial class Program
 {
+    private static async Task CheckUnconfirmedSaves(MainForm form, string tree, SftpProfile source)
+    {
+        const string directory = "/projects/edits/commit-cases";
+        string disk = Directory.CreateDirectory(Path.Join(tree, "source", "projects", "edits", "commit-cases")).FullName;
+        var profile = source with { Alias = "CommitQA", KeyFile = Path.Join(tree, "test.key"), IndexEnabled = false };
+        string store = Path.Join(tree, "commit-session.json");
+        byte[] initial = [1, 2, 3, 4];
+        SftpProfileStore.Save(store, [profile]);
+        using var workspace = new SftpWorkspace(store, null);
+        byte[] staged = [12, 34, 56];
+        foreach (string scenario in new[] { "before", "after", "revert", "other" })
+        {
+            // Each case opens two fresh connections, each with its own SFTP-only handshake.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            string name = $"commit-{scenario}.ppt";
+            string diskFile = Path.Join(disk, name);
+            string remote = directory + "/" + name;
+            File.WriteAllBytes(diskFile, initial);
+            File.WriteAllText(diskFile + ".drop", scenario == "before" ? "before" : "after");
+            var connection = await SftpConnector.OpenAsync(profile, "", _ => false, deadline.Token);
+            workspace.Register(connection);
+            var copy = await SftpWorkingCopy.DownloadAsync(connection, remote, deadline.Token);
+            var sync = new SftpAutoSave(workspace, connection, remote, copy);
+            try
+            {
+                File.WriteAllBytes(copy.Path, staged);
+                while (sync.Busy || sync.State != SftpSaveState.Offline) await Task.Delay(15, deadline.Token);
+                workspace.Disconnect(profile.Alias);
+                Check(!File.Exists(diskFile + ".drop") && File.ReadAllBytes(diskFile).SequenceEqual(scenario == "before" ? initial : staged),
+                    $"The transport drops {scenario} at the atomic server rename, without an acknowledgement");
+                byte[] newest = scenario == "revert" ? initial : [78, 90, 12];
+                File.WriteAllBytes(copy.Path, newest);
+                byte[] external = [12, 34, 57];
+                if (scenario == "other") File.WriteAllBytes(diskFile, external);
+                workspace.Register(await SftpConnector.OpenAsync(profile, "", _ => false, deadline.Token));
+                await sync.RetryAsync(form, new UiText());
+                while (sync.Busy || sync.State == SftpSaveState.Waiting) await Task.Delay(15, deadline.Token);
+                Check(sync.State == (scenario == "other" ? SftpSaveState.Conflict : SftpSaveState.Saved)
+                    && File.ReadAllBytes(copy.Path).SequenceEqual(newest)
+                    && File.ReadAllBytes(diskFile).SequenceEqual(scenario == "other" ? external : newest),
+                    $"Reconnect reconciles the unacknowledged rename ({scenario}) without losing offline edits or overwriting unrelated bytes");
+            }
+            finally
+            {
+                sync.Dispose();
+                copy.Remove();
+                workspace.Disconnect(profile.Alias);
+            }
+        }
+    }
+
     private static async Task ServerAutoSaveChecks(MainForm form, ExplorerPane pane, SftpSite site, string tree,
         Action<string, Form?> capture)
     {

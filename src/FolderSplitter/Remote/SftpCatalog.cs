@@ -319,7 +319,10 @@ internal sealed class SftpCatalog : IDisposable
             var changes = poller == null ? scan.Poll(urgent, token) : await poller.PollAsync(urgent, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var previous = entry.Snapshot;
-            var next = previous.Apply(locations, changes, roots, scan.Gaps, token);
+            var gaps = scan.Gaps;
+            if (poller is { RevokedListings: > 0 })
+                gaps = SftpCatalogGaps.Create((gaps?.Skipped ?? 0) + poller.RevokedListings, gaps?.Limited == true);
+            var next = previous.Apply(locations, changes, roots, gaps, token);
             if (next != previous)
             {
                 Publish(entry, next, building: false, scan);

@@ -1,5 +1,7 @@
 using QuadExplorer;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 
@@ -71,17 +73,19 @@ internal static partial class Program
                         percentages[index].Add(percent);
                 };
             }
-            // The packaged apphost is this test build. Only its expected version is aligned after the
-            // fake newer release has passed the real availability gate; all installer validation still runs.
-            void AlignPackageVersion(bool badHash = false) => typeof(FolderSplitterApplicationContext)
-                .GetProperty("AvailableUpdate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(context,
-                    release with { Version = UpdateChecker.Current, PackageSha256 = badHash ? new string('0', 64) : release.PackageSha256 });
+            void PrepareDownload(bool badHash = false)
+            {
+                File.WriteAllText(target, "scratch original");
+                // The packaged apphost is this test build. Align its expected version only after
+                // the fake newer release passed the real availability gate; all validation still runs.
+                typeof(FolderSplitterApplicationContext)
+                    .GetProperty("AvailableUpdate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(context,
+                        release with { Version = UpdateChecker.Current, PackageSha256 = badHash ? new string('0', 64) : release.PackageSha256 });
+            }
             async Task RunDownload(bool badHash, bool knownLength)
             {
                 stages.Clear();
                 foreach (var values in percentages) values.Clear();
-                File.WriteAllText(target, "scratch original");
-                AlignPackageVersion(badHash);
                 using var source = new SteppedUpdateStream(package, knownLength);
                 context.UpdateDownload = (_, _) => { downloads++; return Task.FromResult<Stream>(source); };
                 Task run = context.OpenAvailableUpdateAsync(first);
@@ -188,11 +192,54 @@ internal static partial class Program
                 }
                 Check(!File.Exists(target + ".download") && !File.Exists(target + ".new"), "progress runs retain installer temporary-file cleanup");
             }
-            await RunDownload(false, true);
+            PrepareDownload();
+            using (var source = new SteppedUpdateStream(package, knownLength: false))
+            using (var http = new HttpClient(new UpdateResponseHandler(source, package.Length)))
+            {
+                context.UpdateDownload = (url, token) =>
+                {
+                    downloads++;
+                    return UpdateInstaller.DownloadAsync(http, url, token, TimeSpan.FromSeconds(3));
+                };
+                source.ReleaseStep();
+                Task run = context.OpenAvailableUpdateAsync(first);
+                try
+                {
+                    await WaitUpdateUi(first, () => run.IsCompleted ||
+                        context.CurrentUpdateProgress is { Stage: UpdateStage.Downloading } progress
+                            && progress.BytesReceived == source.StepSize);
+                    Check(!run.IsCompleted && File.Exists(target + ".download"),
+                        "the HTTP body stalls after delivering a real chunk to the staging file");
+                    await run.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                finally
+                {
+                    if (!run.IsCompleted)
+                    {
+                        source.Finish();
+                        source.ReleaseRemaining();
+                        await run.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                }
+                Check(!source.CanRead, "a timed-out HTTP response closes the stalled body stream");
+            }
+            Check(!context.Updating && context.CurrentUpdateProgress is null && context.AvailableUpdate is not null
+                && windows.All(window => window.UpdateLinkShown) && bars.All(bar => !bar.Visible && !bar.AnimationRunning),
+                "a stalled HTTP body clears update progress and restores the retry action in both windows");
+            Check(PnStatusText(first.GetPane(0)).Contains("The update download timed out.", StringComparison.Ordinal)
+                && launches == 0 && releasePages == 1 && !stages.Contains(UpdateStage.Verifying),
+                "the automatic update reports the body timeout and uses its fallback without verification or restart");
+            Check(File.ReadAllText(target) == "scratch original" && !File.Exists(target + ".old")
+                && !File.Exists(target + ".download") && !File.Exists(target + ".new"),
+                "a body timeout leaves the executable unchanged and removes partial staging files");
+
+            await RunDownload(false, true); // Retry the same offer and scratch target after the timeout.
+            PrepareDownload();
             await RunDownload(false, false);
+            PrepareDownload(badHash: true);
             await RunDownload(true, true);
-            Check(downloads == 3 && launches == 2 && releasePages == 1,
-                "all three runs use local streams, intercepted restart and intercepted failure fallback only");
+            Check(downloads == 4 && launches == 2 && releasePages == 2,
+                "all four runs use local streams, intercepted restart and intercepted failure fallback only");
         });
     }
 
@@ -236,6 +283,16 @@ internal static partial class Program
             for (int x = 0; x < first.Width; x++)
                 if (first.GetPixel(x, y) != second.GetPixel(x, y)) return false;
         return true;
+    }
+
+    private sealed class UpdateResponseHandler(Stream body, long contentLength) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = new StreamContent(body);
+            content.Headers.ContentLength = contentLength;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
     }
 
     private sealed class SteppedUpdateStream(byte[] bytes, bool knownLength) : MemoryStream(bytes, writable: false)

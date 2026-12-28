@@ -155,7 +155,7 @@ internal static partial class Program
                     Capture("add-server", editor);
                     editor.Close();
                 });
-                Check(SftpProfileDialog.Edit(form, ui, null, workspace.Profiles) == null && workspace.Profiles.Count == 2,
+                Check(SftpProfileDialog.Edit(form, ui, null, workspace) == null && workspace.Profiles.Count == 2,
                     "Cancelling Add Server leaves both profiles unchanged");
                 var imported = SftpProfileDialog.ParseOpenSshConfig("Host *\n  ForwardAgent yes\nHost test-alias\n HostName localhost\n Port 2202\n User qa\nHost indirect\n ProxyCommand false\n");
                 Check(imported is [{ Alias: "test-alias", Host: "localhost", Port: 2202, User: "qa" }], "Only explicit simple SSH hosts imported");
@@ -186,7 +186,7 @@ internal static partial class Program
                 form.BeginInvoke(EnterTestPassword);
                 try
                 {
-                    using var refusedSite = await SftpConnector.ConnectAsync(form, ui, profile, default);
+                    using var refusedSite = await workspace.ConnectAsync(form, ui, profile);
                     Check(refusedSite == null && workspace.Find(profile.Alias)?.Fingerprint == "", "Host fingerprint cancellation in the real dialog does not save trust");
                 }
                 finally { Application.Idle -= RejectTrust; }
@@ -221,7 +221,7 @@ internal static partial class Program
                         Capture("rotation", edit);
                         save.PerformClick();
                     });
-                    var changed = SftpProfileDialog.Edit(form, ui, oldSite, rotation.Profiles)!;
+                    var changed = SftpProfileDialog.Edit(form, ui, oldSite, rotation)!;
                     Check(changed == (oldSite with { Fingerprint = site.Profile.Fingerprint }), "Rotation preserves alias, location and index preferences");
                     form.BeginInvoke(() => Application.OpenForms["SftpSecretPrompt"]!.Close());
                     var aborted = await rotation.ConnectAsync(form, ui, changed, oldSite);
@@ -256,7 +256,8 @@ internal static partial class Program
                 finally { Application.Idle -= InspectMismatch; }
                 using (var pinned = await SftpConnector.OpenAsync(site.Profile, password, _ => prompted = true, default))
                     Check(!prompted && pinned.IsConnected, "Verified host pin permits reconnection without prompting");
-                await ServerSearchScopeChecks(form, ui, root, site.Profile, password, Capture);
+                await ServerCredentialChecks(form, ui, root, tree, site.Profile, password, Capture);
+                await ServerSearchScopeChecks(form, ui, root, tree, site.Profile, password, Capture);
                 await ServerWatchChecks(root, tree, site.Profile, password);
                 Check(workspace.Save(form, new UiText(), site.Profile) && SftpProfileStore.Load(session).Any(p => p == site.Profile)
                     && Directory.EnumerateFiles(root, "*.json").All(path => !File.ReadAllText(path).Contains(password)), "Profile persists pin but no password");
@@ -497,6 +498,9 @@ internal static partial class Program
                 var shell = left.ActiveView!;
                 string localTrain = Path.Combine(local, "train.py");
                 await OitReady(shell);
+                // The transfer refreshes DefView asynchronously. The previous item
+                // count can still be known while its rows are being replaced.
+                while (!ListedPaths(shell).Contains(incoming)) await Task.Delay(15, timeout.Token);
                 await CfdClick(shell, CfdRow(shell, localTrain), false);
                 Check(CfdSame(SelectedPaths(shell), [localTrain]) && form.OtherPane() == right,
                     $"Local row click selects train.py for upload: selected={shell.SelectionCount}, target={form.OtherPane()?.PaneNumber}");
@@ -565,6 +569,21 @@ internal static partial class Program
                     && File.Exists(Path.Combine(folder, "한글 #1%.bin")), "Upload, server-to-server and download preserve bytes, empty directories and originals");
                 string bulk = Path.Join(root, "payload.bin");
                 using (var bulkFile = File.Create(bulk)) bulkFile.SetLength(8 * 1024 * 1024);
+                using (var interrupt = new CancellationTokenSource())
+                {
+                    var progress = new Progress<SftpProgress>(p =>
+                    {
+                        if (p.BytesTransferred > 0 && p.BytesTransferred < p.TotalBytes) interrupt.Cancel();
+                    });
+                    bool interrupted = false;
+                    try { await SftpTransfer.CopyAsync(null, [bulk], site, "/", progress, interrupt.Token); }
+                    catch (OperationCanceledException) when (interrupt.IsCancellationRequested) { interrupted = true; }
+                    string sourceRoot = Path.Join(tree, "source");
+                    Check(interrupted && new FileInfo(bulk).Length == 8 * 1024 * 1024
+                        && !File.Exists(Path.Join(sourceRoot, "payload.bin"))
+                        && !Directory.EnumerateFiles(sourceRoot, ".foldersplitter-tmp-*").Any(),
+                        "Cancelling during an active upload keeps the source and removes the partial destination");
+                }
                 form.BeginInvoke(() =>
                 {
                     var dialog = Application.OpenForms.OfType<SftpTransferDialog>().Single();
@@ -704,6 +723,7 @@ internal static partial class Program
                 await ServerFileChecks(form, right, site, Path.Join(tree, "source"), Capture);
                 await ServerEditChecks(form, right, site, Path.Join(tree, "source"), Capture);
                 await ServerAutoSaveChecks(form, right, site, tree, Capture);
+                await CheckUnconfirmedSaves(form, tree, site.Profile);
                 using var tabsDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 (uint Gdi, uint User) tabResources = default;
                 for (int cycle = 1; cycle <= 40; cycle++)
@@ -824,7 +844,7 @@ internal static partial class Program
         return failures == 0 ? 0 : 1;
     }
 
-    private static async Task ServerSearchScopeChecks(MainForm form, UiText ui, string root,
+    private static async Task ServerSearchScopeChecks(MainForm form, UiText ui, string root, string tree,
         SftpProfile pinnedSource, string password, Action<string, Form?> capture)
     {
         Check(SftpProfileStore.TryNormalizeSearchPaths("/Work #5%/한글\r\n\n/Data/\n/data\n/Data", out string paths)
@@ -861,7 +881,8 @@ internal static partial class Program
             if (save.Enabled) save.PerformClick();
             else edit.Close();
         });
-        var edited = SftpProfileDialog.Edit(form, ui, baseProfile, [baseProfile]);
+        using var settings = new SftpWorkspace(scopeSession, null);
+        var edited = SftpProfileDialog.Edit(form, ui, baseProfile, settings);
         var expectedMulti = baseProfile with { IndexEnabled = true, SearchPaths = "/projects\n/many" };
         Check(edited == expectedMulti, "SftpProfileDialog saves normalized multi-root SearchPaths and preserves profile fields");
         if (edited is null) return;
@@ -870,6 +891,8 @@ internal static partial class Program
         var reloaded = SftpProfileStore.Load(scopeSession).Single();
         Check(reloaded == expectedMulti, "Saved profile retains the chosen search folders");
 
+        var rejected = new FileInfo(Path.Join(tree, "rejected-exec.log"));
+        long initialRejections = rejected.Exists ? rejected.Length : 0;
         using var scopeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         async Task WaitCatalogAsync(SftpCatalog catalog)
         {
@@ -915,5 +938,11 @@ internal static partial class Program
         await NativeAppearanceDispatch(form);
         Check(!leaked && Has("train.py", "/projects/results/2026/train.py") && Absent("result-0192.csv"),
             "Clearing the scope restores the start folder without reusing a different scope's cache");
+        if (Environment.GetEnvironmentVariable("FS_QA_SFTP_SERVER_HASH") == "1")
+        {
+            rejected.Refresh();
+            Check(rejected.Exists && rejected.Length - initialRejections == 2,
+                "A rejected catalog command is not retried on refresh or scope changes, but is probed once on reconnect");
+        }
     }
 }

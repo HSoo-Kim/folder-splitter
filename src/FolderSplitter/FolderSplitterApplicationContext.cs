@@ -32,6 +32,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
     private bool launchPending;
     private MainForm? transferringSource;
     private string? saveError;
+    private readonly bool protectSession;
     private bool syncingSavedGroups;
 
     internal string SessionPath { get; }
@@ -80,7 +81,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         Search = new(sessionPath, search);
         this.treeRoots = treeRoots;
         this.latestRelease = latestRelease;
-        State = SessionStore.Load(sessionPath);
+        State = SessionStore.Load(sessionPath, out _, out protectSession);
         Search.ShowDotfiles = State.ShowServerDotfiles;
         publishedState = State;
         text = new UiText(State.Language);
@@ -161,6 +162,7 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
             launchPresentationApplied = true;
         }
         foreach (var window in windows.ToArray()) window.Show();
+        if (protectSession) ReportProtectedSession();
     }
 
     // A supplied snapshot is the seed, not a second session load. Group transfer can seed one pane later.
@@ -529,9 +531,21 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         saveTimer.Start();
     }
 
+    private void ReportProtectedSession()
+    {
+        const string message = "Session could not be read. Saving is disabled to protect the original. Check {0} and restart.";
+        saveError = text.T(message, SessionPath);
+        LastActiveWindow?.SetApplicationStatus(message, SessionPath);
+    }
+
     public bool SaveSession()
     {
         saveTimer.Stop();
+        if (protectSession)
+        {
+            if (!disposed) ReportProtectedSession();
+            return false;
+        }
         if (saving || disposed || windows.Count == 0) return saveError is null;
         saving = true;
         try

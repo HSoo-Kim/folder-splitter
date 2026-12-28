@@ -207,12 +207,50 @@ internal static partial class Program
             RunMultiWindowPresentation(fixture, folders[0], mode);
         RunMultiWindowTrayRelaunch(fixture, folders[0]);
         RunMultiWindowCancelledShutdown(fixture, folders[0]);
+        RunSessionRecovery(fixture);
         RunMultiWindowRestartSuccess(fixture, folders[0]);
         RunMultiWindowReachability(fixture, folders[0]);
         RunMultiWindowSharedSearch(fixture, folders[0]);
         RunMultiWindowDivider(fixture, folders[0]);
         RunMultiWindowDpiScenario(fixture);
         RunGroupWindowScenario(fixture);
+    }
+
+    private static void RunSessionRecovery(string fixture)
+    {
+        string session = Path.Join(fixture, "unreadable.json");
+        File.WriteAllText(session, "{\"Windows\":[");
+        byte[] original = File.ReadAllBytes(session);
+        using var context = MultiWindowContext(session);
+        var window = context.Windows.Single();
+        bool launched = false, warned = false;
+        context.RestartLauncher = _ => launched = true;
+        using var confirm = new System.Windows.Forms.Timer { Interval = 25 };
+        confirm.Tick += (_, _) => EnumThreadWindows(GetCurrentThreadId(), (dialog, _) =>
+        {
+            if (GetWindowOwner(dialog, 4) != window.Handle || PickerGetDlgItem(dialog, 6) == 0) return true;
+            EnumChildWindows(dialog, (child, _) =>
+            {
+                var message = new System.Text.StringBuilder(1024);
+                GetCloseWarningText(child, message, message.Capacity);
+                warned |= message.ToString().Contains(session, StringComparison.Ordinal);
+                return true;
+            }, 0);
+            EndCloseWarning(dialog, 6); // IDYES on the owned Close anyway? prompt.
+            return false;
+        }, 0);
+        RunMultiWindowContext(context, async () =>
+        {
+            await MultiWindowReady(window);
+            window.GetPane(0).AddTab(fixture);
+            Check(!context.SaveSession() && File.ReadAllBytes(session).SequenceEqual(original),
+                "Saving the default window after a failed load cannot overwrite the damaged session");
+            context.RestartApplication(window);
+            Check(!launched, "A protected session blocks a restart that would lose unsaved changes");
+            confirm.Start();
+        });
+        Check(warned && File.ReadAllBytes(session).SequenceEqual(original),
+            "Closing after a failed load identifies the protected file and preserves the original bytes");
     }
 
     private static FolderSplitterApplicationContext MultiWindowContext(string session) => new(session, [],

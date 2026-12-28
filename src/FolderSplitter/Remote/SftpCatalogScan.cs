@@ -45,7 +45,10 @@ internal sealed class SftpCatalogScan(string[] roots, Action<List<IndexDirectory
 
     internal async Task<SftpCatalogSnapshot> RunAsync(SftpSite site, CancellationToken token, bool allowExec)
     {
-        if (!allowExec || roots.Any(SftpPath.InTrash) || site.CatalogClient is not { IsConnected: true } client || !TryStream(client, token))
+        if (allowExec && !roots.Any(SftpPath.InTrash) && site.CatalogClient is { IsConnected: true } client
+            && !TryStream(client, token))
+            site.DisableCatalogStream();
+        if (!Streaming)
         {
             token.ThrowIfCancellationRequested();
             await WalkSftpAsync(site, token).ConfigureAwait(false);

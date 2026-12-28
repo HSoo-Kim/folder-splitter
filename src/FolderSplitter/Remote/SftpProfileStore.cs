@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace QuadExplorer;
 
 // Atomic JSON sidecar keyed to the active session path. Only profile metadata and host-key pins
-// are stored here; secrets are never persisted and the Windows Registry is never touched.
+// are stored here. Windows Credential Manager entries are never serialized with a profile.
 internal static class SftpProfileStore
 {
     private const int CurrentVersion = 1;
@@ -124,7 +124,7 @@ internal static class SftpProfileStore
         return loaded;
     }
 
-    internal static void Save(string sessionPath, IReadOnlyList<SftpProfile> profiles)
+    internal static void Save(string sessionPath, IReadOnlyList<SftpProfile> profiles, Action? beforeReplace = null)
     {
         string path = SidecarPath(sessionPath);
         ArgumentNullException.ThrowIfNull(profiles);
@@ -169,6 +169,9 @@ internal static class SftpProfileStore
                 stream.Flush(flushToDisk: true);
             }
 
+            // Only invalidate the old login once its replacement is complete on disk.
+            // If the final move fails, the old profile will ask for sign-in again.
+            beforeReplace?.Invoke();
             File.Move(temporaryPath, path, overwrite: true);
         }
         finally

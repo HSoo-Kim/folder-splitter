@@ -1615,15 +1615,37 @@ public sealed partial class MainForm : Form, IMessageFilter
     internal CompareDialog? OpenCompare(ExplorerPane pane)
     {
         var other = OtherPane();
-        if (other is null || pane.ActiveView is null || other.ActiveView is null || pane.CurrentPath.Length == 0 || other.CurrentPath.Length == 0
-            || !Directory.Exists(pane.CurrentPath) || !Directory.Exists(other.CurrentPath)
-            || ShellViewHost.IsRecent(pane.CurrentPath) || ShellViewHost.IsRecent(other.CurrentPath))
+        if (other is null || pane.ActiveView is not { } leftView || other.ActiveView is not { } rightView
+            || !Directory.Exists(leftView.LocationPath) || !Directory.Exists(rightView.LocationPath)
+            || ShellViewHost.IsRecent(leftView.LocationPath) || ShellViewHost.IsRecent(rightView.LocationPath))
         {
             pane.SetLocalizedStatus("Open another pane to compare.");
             return null;
         }
-        var dialog = new CompareDialog(pane.CurrentPath, pane.PaneNumber, other.CurrentPath, other.PaneNumber, text,
-            paths => pane.ActiveView?.SelectPaths(paths), paths => other.ActiveView?.SelectPaths(paths));
+
+        string left = leftView.LocationPath, right = rightView.LocationPath;
+        bool Matches() => !pane.IsDisposed && !other.IsDisposed
+            && pane.ActiveView == leftView && other.ActiveView == rightView
+            && string.Equals(leftView.LocationPath, left, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(rightView.LocationPath, right, StringComparison.OrdinalIgnoreCase);
+        bool Select(ShellViewHost view, IReadOnlyList<string> paths)
+        {
+            // While the shell navigates, it can replace the view before publishing its new path.
+            if (!Matches() || !leftView.HasNavigated || !rightView.HasNavigated) return false;
+            view.SelectPaths(paths);
+            return true;
+        }
+
+        var dialog = new CompareDialog(left, pane.PaneNumber, right, other.PaneNumber, text,
+            paths => Select(leftView, paths), paths => Select(rightView, paths));
+        void PaneChanged(object? sender, EventArgs e) { if (!Matches()) dialog.InvalidateSelection(); }
+        pane.StateChanged += PaneChanged;
+        other.StateChanged += PaneChanged;
+        dialog.Disposed += (_, _) =>
+        {
+            pane.StateChanged -= PaneChanged;
+            other.StateChanged -= PaneChanged;
+        };
         dialog.Show(this);
         return dialog;
     }

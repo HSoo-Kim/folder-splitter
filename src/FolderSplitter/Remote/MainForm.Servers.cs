@@ -114,7 +114,7 @@ public sealed partial class MainForm
             actions.Add(text.T("Edit server..."), null, (_, _) => EditServer(pane, profile));
             actions.Add(text.T("Remove server..."), null, (_, _) =>
             {
-                if (MessageBox.Show(this, text.T("Remove {0} and its local search index? Server files will not change.", profile.Alias),
+                if (MessageBox.Show(this, text.T("Remove {0}, its saved sign-in and its local search index? Server files will not change.", profile.Alias),
                     text.T("Remove server..."), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 if (Servers.Save(this, text, profile, remove: true)) Servers.Disconnect(profile.Alias, forget: true);
             });
@@ -130,7 +130,7 @@ public sealed partial class MainForm
 
     private void EditServer(ExplorerPane pane, SftpProfile? current)
     {
-        if (SftpProfileDialog.Edit(this, text, current, Servers.Profiles) is not { } edited || current == edited) return;
+        if (SftpProfileDialog.Edit(this, text, current, Servers) is not { } edited || current == edited) return;
         if (current != null && edited.Fingerprint.Length > 0 && edited.Fingerprint != current.Fingerprint)
         {
             _ = Servers.ConnectAsync(this, text, edited, current);

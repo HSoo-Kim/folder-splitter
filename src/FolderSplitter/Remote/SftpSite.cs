@@ -2,7 +2,7 @@ using Renci.SshNet;
 
 namespace QuadExplorer;
 
-// Only profile metadata and the host key pin may be saved. Secrets belong to the connect operation.
+// Only profile metadata and the host key pin belong in session files, never credentials.
 internal sealed record SftpProfile(string Alias, string Host, int Port, string User, string StartPath = ".",
     string KeyFile = "", string Fingerprint = "", bool IndexEnabled = false, string SearchPaths = "")
 {
@@ -60,7 +60,11 @@ internal sealed class SftpSite(SftpProfile profile, SftpClient client, string ro
     internal SftpProfile Profile { get; private set; } = profile;
     internal string Root { get; } = root;
     internal string[] SearchRoots { get; private set; } = profile.ResolveSearchRoots(root);
-    internal SshClient? CatalogClient => commands;
+    // Replacing a scan can move it to another worker. Remember an unsupported
+    // catalog protocol for this connection only, independently of server hashing.
+    private volatile bool catalogUnavailable;
+    internal SshClient? CatalogClient => catalogUnavailable ? null : commands;
+    internal void DisableCatalogStream() => catalogUnavailable = true;
 
     internal void SetSearchScope(SftpProfile updated)
     {

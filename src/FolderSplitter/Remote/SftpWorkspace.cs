@@ -16,6 +16,7 @@ internal sealed class SftpWorkspace : IPathSearchBackend
     private readonly CancellationTokenSource shutdown = new();
     private volatile string[] indexed = [];
     internal SftpCatalog Catalog { get; }
+    internal SftpCredentials Credentials { get; }
     internal Dictionary<SftpPath, SftpSyncWindow> Editors { get; } = [];
     internal Action<string, SftpAppKind> OpenLocalEditor { get; set; } = SftpEditApp.Open;
     private volatile bool showDotfiles;
@@ -47,6 +48,7 @@ internal sealed class SftpWorkspace : IPathSearchBackend
         this.sessionPath = sessionPath;
         this.local = local;
         Catalog = new(sessionPath);
+        Credentials = new(sessionPath);
         Catalog.Changed += _ => OnIndexChanged(this, EventArgs.Empty);
         if (local != null) local.IndexChanged += OnIndexChanged;
         try { Profiles = SftpProfileStore.Load(sessionPath); }
@@ -66,7 +68,16 @@ internal sealed class SftpWorkspace : IPathSearchBackend
         var next = Profiles.Where(p => !p.Alias.Equals(profile.Alias, StringComparison.OrdinalIgnoreCase)).ToList();
         if (!remove) next.Add(profile);
         next.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Alias, b.Alias));
-        try { SftpProfileStore.Save(sessionPath, next); }
+        var previous = Find(profile.Alias);
+        bool clear = previous is { Fingerprint.Length: > 0 } && (remove || !Credentials.SameLogin(previous, profile));
+        try
+        {
+            SftpProfileStore.Save(sessionPath, next, clear ? () =>
+            {
+                if (!Credentials.TryDelete(previous!))
+                    throw new IOException(text.T("Could not remove the saved sign-in from Windows Credential Manager."));
+            } : null);
+        }
         catch (Exception ex) when (StorageError(ex))
         {
             MessageBox.Show(owner, ex.Message, text.T("SFTP servers"), MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -87,15 +98,23 @@ internal sealed class SftpWorkspace : IPathSearchBackend
         {
             if (replacing == null && sites.ContainsKey(alias)) Disconnect(alias);
             SiteChanged?.Invoke(alias);
-            opened = await SftpConnector.ConnectAsync(owner, text, profile, shutdown.Token, () => editRequested = true);
+            if (Find(alias) != (replacing ?? profile)) return null;
+            string? pending = null;
+            opened = await SftpConnector.ConnectAsync(owner, text, profile, shutdown.Token, () => editRequested = true,
+                replacing == null ? Credentials : null, secret => pending = secret);
             // Rotation uses a separately supplied pin. Do not replace the old profile, connection
             // or index until both host verification and authentication have succeeded.
             if (opened is null || owner.IsDisposed || shutdown.IsCancellationRequested || Find(alias) != (replacing ?? profile)) return null;
             if ((replacing != null || opened.Profile != profile) && !Save(owner, text, opened.Profile)) return null;
+            bool saveFailed = pending != null && !Credentials.TrySave(opened.Profile, pending);
+            pending = null;
             if (replacing != null) Disconnect(alias, forget: true);
             Register(opened);
             opened = null;
-            return sites[alias];
+            if (saveFailed)
+                MessageBox.Show(owner, text.T("Connected, but Windows Credential Manager could not save your sign-in."),
+                    text.T("SFTP servers"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return Connected(alias);
         }
         catch (OperationCanceledException) { return null; }
         catch (Exception ex) when (ex is SshException or SocketException or TimeoutException or ArgumentException or InvalidOperationException

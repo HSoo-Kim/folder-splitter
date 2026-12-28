@@ -13,7 +13,8 @@ internal static class SftpConnector
     private static readonly TimeSpan InteractiveTrustTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(15);
 
-    internal static async Task<SftpSite?> ConnectAsync(IWin32Window owner, UiText text, SftpProfile profile, CancellationToken token, Action? requestEdit = null)
+    internal static async Task<SftpSite?> ConnectAsync(IWin32Window owner, UiText text, SftpProfile profile, CancellationToken token,
+        Action? requestEdit = null, SftpCredentials? credentials = null, Action<string>? remember = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(text);
@@ -31,11 +32,6 @@ internal static class SftpConnector
             if (ownerControl.InvokeRequired)
                 throw new InvalidOperationException("SFTP connection prompts must run on the UI thread.");
         }
-
-        string? secret = PromptSecretOnUi(owner, uiContext, text, profile, token);
-        token.ThrowIfCancellationRequested();
-        if (secret is null)
-            return null;
 
         bool userCancelledTrust = false;
 
@@ -115,7 +111,45 @@ internal static class SftpConnector
         TimeSpan timeout = string.IsNullOrEmpty(profile.Fingerprint) ? InteractiveTrustTimeout : DefaultConnectTimeout;
         try
         {
-            return await OpenCoreAsync(profile, secret, TrustNewFingerprint, timeout, token).ConfigureAwait(false);
+            string? notice = null;
+            if (credentials != null)
+            {
+                if (!credentials.TryRead(profile, out string? saved))
+                {
+                    notice = text.T("Windows Credential Manager is unavailable. Enter your sign-in details for this connection.");
+                    remember = null;
+                }
+                else if (saved != null)
+                {
+                    try
+                    {
+                        // A stored secret cannot establish trust or accept a different server key.
+                        return await OpenCoreAsync(profile, saved, (_, _) => false, timeout, token);
+                    }
+                    catch (SshAuthenticationException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (owner is Control { IsDisposed: true } or Control { Disposing: true }) return null;
+                        notice = credentials.TryDelete(profile)
+                            ? text.T("Saved sign-in failed. Enter your details again.")
+                            : text.T("Could not remove the saved sign-in from Windows Credential Manager.");
+                    }
+                }
+            }
+
+            // Exactly one manual attempt. Do not silently retry a rejected credential, a
+            // changed host key, a cancelled request or a network failure.
+            token.ThrowIfCancellationRequested();
+            using var dialog = new SecretPromptDialog(owner, text, profile, notice, remember != null);
+            using (RegisterDialogCancel(uiContext, dialog, token))
+            {
+                if (token.IsCancellationRequested || dialog.ShowDialog(owner) != DialogResult.OK) return null;
+            }
+            token.ThrowIfCancellationRequested();
+            string secret = dialog.ReadSecret();
+            var site = await OpenCoreAsync(profile, secret, TrustNewFingerprint, timeout, token);
+            if (dialog.Remember) remember?.Invoke(secret);
+            return site;
         }
         catch (HostKeyRejectedException) when (userCancelledTrust && !token.IsCancellationRequested)
         {
@@ -354,9 +388,18 @@ internal static class SftpConnector
             if (!File.Exists(profile.KeyFile))
                 throw new FileNotFoundException("Private key file could not be found.", profile.KeyFile);
 
-            PrivateKeyFile keyFile = string.IsNullOrEmpty(secret)
-                ? new PrivateKeyFile(profile.KeyFile)
-                : new PrivateKeyFile(profile.KeyFile, secret);
+            PrivateKeyFile keyFile;
+            try
+            {
+                keyFile = string.IsNullOrEmpty(secret)
+                    ? new PrivateKeyFile(profile.KeyFile)
+                    : new PrivateKeyFile(profile.KeyFile, secret);
+            }
+            catch (Exception error) when (error is SshException or CryptographicException
+                or Org.BouncyCastle.Crypto.InvalidCipherTextException)
+            {
+                throw new SshAuthenticationException("Could not unlock the private key. Check the key file and passphrase.");
+            }
             disposables.Add(keyFile);
 
             var keyAuth = new PrivateKeyAuthenticationMethod(profile.User, keyFile);
@@ -443,29 +486,18 @@ internal static class SftpConnector
             return error;
 
         string scrubbed = error.Message.Replace(secret, "[redacted]", StringComparison.Ordinal);
-        return error is SshException
-            ? new SshException(scrubbed)
-            : new IOException(scrubbed);
+        return error switch
+        {
+            SshAuthenticationException => new SshAuthenticationException(scrubbed),
+            SshException => new SshException(scrubbed),
+            _ => new IOException(scrubbed)
+        };
     }
 
     private static void SafeDispose(IDisposable disposable)
     {
         try { disposable.Dispose(); }
         catch { }
-    }
-
-    private static string? PromptSecretOnUi(
-        IWin32Window owner,
-        WindowsFormsSynchronizationContext uiContext,
-        UiText text,
-        SftpProfile profile,
-        CancellationToken token)
-    {
-        using var dialog = new SecretPromptDialog(owner, text, profile);
-        using var cancelRegistration = RegisterDialogCancel(uiContext, dialog, token);
-        if (token.IsCancellationRequested)
-            return null;
-        return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.ReadSecret() : null;
     }
 
     private static CancellationTokenRegistration RegisterDialogCancel(
@@ -503,9 +535,11 @@ internal static class SftpConnector
         private readonly TextBox secretBox;
         private readonly Label promptLabel;
         private readonly Label endpointLabel;
+        private readonly CheckBox rememberBox;
         private string capturedSecret = "";
+        internal bool Remember => rememberBox.Checked;
 
-        internal SecretPromptDialog(IWin32Window owner, UiText text, SftpProfile profile)
+        internal SecretPromptDialog(IWin32Window owner, UiText text, SftpProfile profile, string? notice, bool canRemember)
         {
             SuspendLayout();
             if (owner is Control ownerControl)
@@ -549,7 +583,7 @@ internal static class SftpConnector
             promptLabel = new Label
             {
                 Name = "SftpSecretLabel",
-                Text = fieldPrompt,
+                Text = notice == null ? fieldPrompt : notice + "\n\n" + fieldPrompt,
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 6),
                 UseMnemonic = false
@@ -561,6 +595,15 @@ internal static class SftpConnector
                 AccessibleName = fieldPrompt,
                 Dock = DockStyle.Fill,
                 UseSystemPasswordChar = true,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            rememberBox = new CheckBox
+            {
+                Name = "SftpRememberSecret",
+                Text = text.T("Remember on this PC (Windows Credential Manager)"),
+                AutoSize = true,
+                UseMnemonic = false,
+                Enabled = canRemember,
                 Margin = new Padding(0, 0, 0, 14)
             };
 
@@ -599,7 +642,8 @@ internal static class SftpConnector
             layout.Controls.Add(endpointLabel, 0, 0);
             layout.Controls.Add(promptLabel, 0, 1);
             layout.Controls.Add(secretBox, 0, 2);
-            layout.Controls.Add(buttons, 0, 3);
+            layout.Controls.Add(rememberBox, 0, 3);
+            layout.Controls.Add(buttons, 0, 4);
             Controls.Add(layout);
             AcceptButton = connect;
             CancelButton = cancel;
@@ -628,6 +672,7 @@ internal static class SftpConnector
             int wrap = Math.Max(320, (int)Math.Round(380 * DeviceDpi / 96d));
             endpointLabel.MaximumSize = new Size(wrap, 0);
             promptLabel.MaximumSize = new Size(wrap, 0);
+            rememberBox.MaximumSize = new Size(wrap, 0);
         }
 
         protected override void Dispose(bool disposing)

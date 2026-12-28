@@ -154,14 +154,20 @@ public static class SessionStore
 
     public static SessionState Load(string path) => Load(path, out _);
 
-    public static SessionState Load(string path, out string? warning)
+    public static SessionState Load(string path, out string? warning) => Load(path, out warning, out _);
+
+    // A missing file is a new session. A failed migration backup is a warning about
+    // a successfully read session. Only a failed read must block subsequent saves.
+    internal static SessionState Load(string path, out string? warning, out bool protectOriginal)
     {
         warning = null;
+        protectOriginal = false;
         try
         {
             var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(path), JsonOptions);
             if (state is null)
             {
+                protectOriginal = true;
                 warning = "Session file contained no session data. Default session loaded.";
                 return Normalize(new SessionState());
             }
@@ -186,6 +192,7 @@ public static class SessionStore
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or SecurityException or JsonException)
         {
+            protectOriginal = exception is not (FileNotFoundException or DirectoryNotFoundException);
             warning = $"Could not load session: {exception.Message}";
             return Normalize(new SessionState());
         }

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using QuadExplorer;
 
 internal static partial class Program
@@ -42,7 +43,7 @@ internal static partial class Program
                     if (!view.HasNavigated) await NavigationSignal(view).WaitAsync(TimeSpan.FromSeconds(20));
                 var host = pane.ActiveView!;
                 // Waits for the pane's own selection notification, which also refreshes the command bar.
-                async Task Select(ShellViewHost view, IReadOnlyList<string> paths)
+                async Task Select(ShellViewHost view, IReadOnlyList<string> paths, Action? trigger = null)
                 {
                     var owner = form.GetPane(0).ActiveView == view ? form.GetPane(0) : form.GetPane(1);
                     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -50,7 +51,8 @@ internal static partial class Program
                     owner.SelectionChanged += Changed;
                     try
                     {
-                        Check(view.SelectPaths(paths) == paths.Count, "the pane selects the requested items");
+                        if (trigger is null) Check(view.SelectPaths(paths) == paths.Count, "the pane selects the requested items");
+                        else trigger();
                         await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     }
                     finally { owner.SelectionChanged -= Changed; }
@@ -115,17 +117,85 @@ internal static partial class Program
                 viewMenu.HideDropDown();
 
                 // Pane comparison
-                var comparison = FolderComparison.Compare(left, right).ToDictionary(entry => entry.Name, entry => entry.Kind);
+                var comparison = FolderComparison.Compare(left, right).Entries.ToDictionary(entry => entry.Name, entry => entry.Kind);
                 Check(comparison["same.txt"] == FolderComparison.Kind.Same && comparison["sized.txt"] == FolderComparison.Kind.SizeDiffers
                     && comparison["newer.txt"] == FolderComparison.Kind.LeftNewer && comparison["only-right.txt"] == FolderComparison.Kind.OnlyRight
                     && comparison["photo.png"] == FolderComparison.Kind.OnlyLeft, "comparison finds missing, newer and resized files");
-                var compare = form.OpenCompare(pane)!;
-                await compare.Loading.WaitAsync(TimeSpan.FromSeconds(10));
-                var differing = compare.Differing(right: false);
-                Check(differing.Count == 4 && !differing.Any(path => path.EndsWith("same.txt")), "pane 1 differs in four items");
-                await Select(host, differing);
-                Check(host.SelectionCount == 4, "the comparison selects the differing items in a pane");
-                compare.Close();
+                Button CompareSelect(CompareDialog dialog, bool rightSide = false) => Descendants(dialog).OfType<Button>().Single(button =>
+                    button.AccessibleName == (rightSide ? "Select in right pane" : "Select in left pane"));
+                bool Shows(Form dialog, string message) => Descendants(dialog).OfType<Label>()
+                    .Any(label => label.Visible && label.Text.Contains(message, StringComparison.Ordinal));
+                const string staleMessage = "A pane has changed since this comparison. Compare the panes again.";
+                using (var compare = form.OpenCompare(pane)!)
+                {
+                    await compare.Loading.WaitAsync(TimeSpan.FromSeconds(10));
+                    string[] differing = [Path.Combine(left, "newer.txt"), Path.Combine(left, "note.txt"), photo, Path.Combine(left, "sized.txt")];
+                    var select = CompareSelect(compare);
+                    await Select(host, differing, select.PerformClick);
+                    Check(host.SelectedPaths().Paths.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(differing),
+                        "the comparison selects only the four differing items in pane 1");
+
+                    pane.AddTab(left);
+                    var duplicate = pane.ActiveView!;
+                    if (!duplicate.HasNavigated) await NavigationSignal(duplicate).WaitAsync(TimeSpan.FromSeconds(10));
+                    string identical = Path.Combine(left, "same.txt");
+                    await Select(duplicate, [identical]);
+                    select.PerformClick();
+                    Check(!select.Enabled && !CompareSelect(compare, rightSide: true).Enabled && Shows(compare, staleMessage)
+                        && duplicate.SelectedPaths().Paths.SequenceEqual([identical], StringComparer.OrdinalIgnoreCase),
+                        "switching to another tab of the same folder leaves its selection untouched");
+                    pane.SelectTab(0, focus: false);
+                    Check(!select.Enabled, "switching back does not reactivate a stale comparison");
+                    pane.CloseTab(1, remember: false);
+                }
+
+                string capLeft = Directory.CreateDirectory(Path.Combine(baseFolder, "CapLeft")).FullName;
+                string capRight = Directory.CreateDirectory(Path.Combine(baseFolder, "CapRight")).FullName;
+                foreach (string name in new[] { "one.txt", "two.txt", "three.txt" }) Write(capRight, name, "match", stamp);
+                // Mirror the overflow entry regardless of the filesystem's enumeration order.
+                string overflow = Path.GetFileName(Directory.EnumerateFileSystemEntries(capRight).Last());
+                Write(capLeft, overflow, "match", stamp);
+                var exact = FolderComparison.Compare(capLeft, capRight, limit: 3);
+                var capped = FolderComparison.Compare(capLeft, capRight, limit: 2);
+                var reversed = FolderComparison.Compare(capRight, capLeft, limit: 2);
+                Check(!exact.Truncated && exact.Entries.Single(entry => entry.Name == overflow).Kind == FolderComparison.Kind.Same
+                    && capped.Truncated && capped.Entries.Count == 2 && capped.Entries.All(entry => entry.Kind == FolderComparison.Kind.OnlyRight)
+                    && reversed.Truncated && reversed.Entries.Count == 2 && reversed.Entries.All(entry => entry.Kind == FolderComparison.Kind.OnlyLeft),
+                    "an exact scan is complete; a capped scan on either side never invents a difference for the unseen match");
+
+                var english = new UiText("en");
+                IReadOnlyList<string> selectedLeft = [], selectedRight = [];
+                using (var scan = new CompareDialog(capLeft, 1, capRight, 2, english,
+                    paths => { selectedLeft = paths; return true; }, paths => { selectedRight = paths; return true; }, scanLimit: 2))
+                {
+                    scan.Show(form);
+                    await scan.Loading.WaitAsync(TimeSpan.FromSeconds(10));
+                    CompareSelect(scan).PerformClick();
+                    CompareSelect(scan, rightSide: true).PerformClick();
+                    Check(Shows(scan, "Scan limited to 2 items per folder. Unverified results are omitted.")
+                        && !CompareSelect(scan).Enabled && selectedLeft.Count == 0
+                        && selectedRight.ToHashSet().SetEquals(capped.Entries.Select(entry => entry.Right!.FullName)),
+                        "a capped comparison discloses the limit and selects only verified differences");
+                }
+                selectedLeft = selectedRight = [];
+                using (var display = new CompareDialog(left, 1, right, 2, english,
+                    paths => { selectedLeft = paths; return true; }, paths => { selectedRight = paths; return true; }, displayLimit: 5))
+                {
+                    display.Show(form);
+                    await display.Loading.WaitAsync(TimeSpan.FromSeconds(10));
+                    var displayedRows = Descendants(display).OfType<ListView>().Single().Items;
+                    Check(displayedRows.Count == 5 && !Shows(display, "Only displayed differences can be selected."),
+                        "a comparison with exactly the display limit does not warn about hidden rows");
+                    Descendants(display).OfType<CheckBox>().Single().Checked = true;
+                    CompareSelect(display).PerformClick();
+                    CompareSelect(display, rightSide: true).PerformClick();
+                    Check(displayedRows.Count == 5 && displayedRows.Cast<ListViewItem>().Any(item => item.Text == "same.txt")
+                        && displayedRows.Cast<ListViewItem>().All(item => item.Text != "sized.txt")
+                        && Shows(display, "Showing 5 of 6 results. Only displayed differences can be selected.")
+                        && selectedLeft.ToHashSet().SetEquals([Path.Combine(left, "newer.txt"), Path.Combine(left, "note.txt"), photo])
+                        && selectedRight.ToHashSet().SetEquals([Path.Combine(right, "newer.txt"), Path.Combine(right, "only-right.txt")]),
+                        "showing identical items respects the display cap and selects no hidden differences");
+                }
 
                 // Bulk rename
                 var plans = BulkRename.Build([Path.Combine(left, "a b.txt"), Path.Combine(left, "c b.txt")], "b", "x", false, false,
@@ -141,14 +211,24 @@ internal static partial class Program
                 string first = Path.Combine(left, "draft-1.txt"), second = Path.Combine(left, "draft-2.txt");
                 File.WriteAllText(first, "1");
                 File.WriteAllText(second, "2");
-                using (var dialog = new BulkRenameDialog([first, second], new UiText()))
+                using (var dialog = new BulkRenameDialog([first, second], english, (expression, stem, replacement) => stem == "draft-2"
+                    ? throw new RegexMatchTimeoutException(stem, expression.ToString(), expression.MatchTimeout)
+                    : expression.Replace(stem, replacement)))
                 {
                     var completed = new TaskCompletionSource<(bool, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
                     dialog.Completed += (done, error) => completed.TrySetResult((done, error));
-                    dialog.SetOptions("draft", "final");
-                    Check(dialog.CanApply, "the bulk rename preview allows a valid rename");
                     dialog.Show(form);
-                    Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "Rename").PerformClick();
+                    var apply = Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "Rename");
+                    dialog.SetOptions("draft", "final", regex: true);
+                    apply.PerformClick();
+                    Check(!dialog.CanApply && dialog.Plans.Count == 2 && dialog.Plans.All(plan => plan.NewName == plan.OldName)
+                        && Shows(dialog, "The regular expression took too long. Simplify it and try again.")
+                        && !completed.Task.IsCompleted && File.ReadAllText(first) == "1" && File.ReadAllText(second) == "2"
+                        && !File.Exists(Path.Combine(left, "final-1.txt")) && !File.Exists(Path.Combine(left, "final-2.txt")),
+                        "a regex timeout cancels the partial preview, disables Apply, and leaves both files untouched");
+                    dialog.SetOptions("draft", "final");
+                    Check(dialog.CanApply, "correcting the bulk rename preview re-enables Apply");
+                    apply.PerformClick();
                     var (renamed, problem) = await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
                     Check(renamed && problem is null && File.Exists(Path.Combine(left, "final-1.txt")) && File.Exists(Path.Combine(left, "final-2.txt"))
                         && !File.Exists(first), "bulk rename renames the files through Windows");
@@ -160,9 +240,20 @@ internal static partial class Program
                 await ItemCount(host, () => { pane.FilterBoxText = ""; pane.ApplyFilter(); }, Directory.GetFileSystemEntries(left).Length);
                 Check(host.FilterText == "", "clearing the quick filter lists everything again");
                 await ItemCount(host, () => { pane.FilterBoxText = "same"; pane.ApplyFilter(); }, 1);
-                await Navigate(host, () => host.Navigate(right));
-                Check(host.FilterText == "" && pane.FilterBoxText == "", "the quick filter clears when the tab opens another folder");
-                await Navigate(host, () => host.Navigate(left));
+                using (var stale = form.OpenCompare(pane)!)
+                {
+                    await Navigate(host, () => host.Navigate(right));
+                    Check(host.FilterText == "" && pane.FilterBoxText == "", "the quick filter clears when the tab opens another folder");
+                    await stale.Loading.WaitAsync(TimeSpan.FromSeconds(10));
+                    string onlyRight = Path.Combine(right, "only-right.txt");
+                    await Select(host, [onlyRight]);
+                    CompareSelect(stale).PerformClick();
+                    Check(!CompareSelect(stale).Enabled && !CompareSelect(stale, rightSide: true).Enabled && Shows(stale, staleMessage)
+                        && host.SelectedPaths().Paths.SequenceEqual([onlyRight], StringComparer.OrdinalIgnoreCase),
+                        "a comparison cannot change the selection after its tab navigates to another folder");
+                    await Navigate(host, () => host.Navigate(left));
+                    Check(!CompareSelect(stale).Enabled, "returning to a folder does not make an old comparison selectable");
+                }
 
                 // Details pane
                 form.SetDetailsPaneVisible(true);

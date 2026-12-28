@@ -1,4 +1,4 @@
-"""Run the private desktop SFTP scenario against two ephemeral loopback servers (requires asyncssh)."""
+"""Run the private desktop SFTP scenario against two ephemeral loopback servers (requires asyncssh and bcrypt)."""
 import asyncio
 import os
 from pathlib import Path
@@ -43,6 +43,8 @@ def _validate_and_map_path(raw, source_root):
 async def _handle_hash_process(process, source_root, ledger_path, active_tasks):
     # Never offer a general shell, even on this temporary loopback server.
     if process.command != HASH_EXEC_COMMAND:
+        with (ledger_path.parent / 'rejected-exec.log').open('ab') as rejected:
+            rejected.write(b'.')
         process.exit(126)
         return
     task = asyncio.current_task()
@@ -99,9 +101,15 @@ async def _handle_hash_process(process, source_root, ledger_path, active_tasks):
 
 
 class Login(asyncssh.SSHServer):
-    def __init__(self, password, public_key):
+    def __init__(self, password, public_keys, connections):
         self.password = password
-        self.public_key = public_key
+        self.public_keys = public_keys
+        self.connections = connections
+
+    def connection_made(self, conn):
+        if self.connections is not None:
+            with self.connections.open('ab') as ledger:
+                ledger.write(b'.')
 
     def password_auth_supported(self):
         return True
@@ -113,7 +121,7 @@ class Login(asyncssh.SSHServer):
         return True
 
     def validate_public_key(self, username, key):
-        return username == 'qa' and key == self.public_key
+        return key == self.public_keys.get(username)
 
 
 class TestFiles(asyncssh.SFTPServer):
@@ -142,7 +150,16 @@ class TestFiles(asyncssh.SFTPServer):
         self._read_buckets.pop(file_obj, None)
         return super().close(file_obj)
 
+    def fixture_path(self, path):
+        # AsyncSSH maps Windows chroots to SFTP notation (/C:/...).
+        mapped = os.fsdecode(self.map_path(path))
+        if sys.platform == 'win32' and mapped.startswith('/') and mapped[2:3] == ':':
+            mapped = mapped[1:]
+        return Path(mapped)
+
     async def scandir(self, path):
+        if (self.fixture_path(path) / '.qa-deny-listing').is_file():
+            raise asyncssh.SFTPPermissionDenied('Listing temporarily denied by fixture')
         if path == b'/projects/catalog/batch/csv':
             attrs = asyncssh.SFTPAttrs(permissions=0o100644, size=0, mtime=1700000000)
             for i in range(50010):
@@ -175,6 +192,15 @@ class TestFiles(asyncssh.SFTPServer):
         return super().write(file_obj, offset, data)
 
     def posix_rename(self, oldpath, newpath):
+        if newpath.startswith(b'/projects/edits/commit-'):
+            marker = self.fixture_path(newpath + b'.drop')
+            if marker.exists():
+                when = marker.read_text()
+                marker.unlink()
+                if when == 'after':
+                    super().posix_rename(oldpath, newpath)
+                self.channel.get_connection().abort()
+                return
         if newpath.endswith(b'/no-replace.py'):
             raise asyncssh.SFTPOpUnsupported('Atomic replacement not supported')
         return super().posix_rename(oldpath, newpath)
@@ -196,8 +222,14 @@ async def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         password = secrets.token_hex(24)
+        passphrase = secrets.token_hex(24)
         key = asyncssh.generate_private_key('ssh-ed25519')
         key.write_private_key(root / 'test.key')
+        encrypted_key = asyncssh.generate_private_key('ssh-ed25519')
+        encrypted_key.write_private_key(root / 'encrypted.key', 'openssh', passphrase=passphrase)
+        public_keys = {'qa': key.convert_to_public(), 'qa-encrypted': encrypted_key.convert_to_public()}
+        connections = root / 'credential-connections.log'
+        connections.touch()
         server_hash = os.environ.get('FS_QA_SFTP_SERVER_HASH') == '1'
         ledger_path = root / 'hash-events.log'
         wire_counts = {'large': 0, 'stage': 0}
@@ -220,8 +252,9 @@ async def main():
                     # Advertise names via SFTP, without creating 50,000 files on the user's volume.
                     (data / 'projects' / 'catalog' / 'batch' / 'csv').mkdir(parents=True)
                 counts = wire_counts if (name == 'source' and server_hash) else None
+                connection_log = connections if name == 'source' else None
                 listen_kwargs = {
-                    'server_factory': lambda: Login(password, key.convert_to_public()),
+                    'server_factory': lambda log=connection_log: Login(password, public_keys, log),
                     'server_host_keys': [asyncssh.generate_private_key('ssh-ed25519')],
                     'sftp_factory': lambda channel, base=data, c=counts: TestFiles(
                         channel, chroot=str(base), wire_counts=c
@@ -236,7 +269,8 @@ async def main():
                     listen_kwargs['encoding'] = None
                 server = await asyncssh.listen('127.0.0.1', 0, **listen_kwargs)
                 servers.append(server)
-            env = dict(os.environ, FS_QA_SFTP_PASSWORD=password, FS_QA_SFTP_ROOT=str(root))
+            env = dict(os.environ, FS_QA_SFTP_PASSWORD=password, FS_QA_SFTP_PASSPHRASE=passphrase,
+                       FS_QA_SFTP_ROOT=str(root))
             command = [*sys.argv[1:], '--sftp', *(str(s.get_port()) for s in servers)]
             child = await asyncio.create_subprocess_exec(*command, env=env)
             status = await child.wait()

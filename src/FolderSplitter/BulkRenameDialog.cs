@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace QuadExplorer;
 
 // Rename several selected items at once, with every new name previewed before anything changes.
@@ -5,6 +7,7 @@ internal sealed class BulkRenameDialog : Form
 {
     private readonly UiText text;
     private readonly IReadOnlyList<string> paths;
+    private readonly Func<Regex, string, string, string>? regexReplace;
     private readonly TextBox find = new() { Dock = DockStyle.Fill, AccessibleName = "Find" };
     private readonly TextBox replace = new() { Dock = DockStyle.Fill, AccessibleName = "Replace with" };
     private readonly TextBox pattern = new() { Dock = DockStyle.Fill, Text = "{name}", AccessibleName = "Name pattern" };
@@ -22,10 +25,11 @@ internal sealed class BulkRenameDialog : Form
     internal IReadOnlyList<BulkRename.Plan> Plans { get; private set; } = [];
     internal event Action<bool, string?>? Completed;
 
-    internal BulkRenameDialog(IReadOnlyList<string> paths, UiText text)
+    internal BulkRenameDialog(IReadOnlyList<string> paths, UiText text, Func<Regex, string, string, string>? regexReplace = null)
     {
         this.text = text;
         this.paths = paths;
+        this.regexReplace = regexReplace;
         Text = text.T("Rename {0} items", paths.Count);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -116,7 +120,8 @@ internal sealed class BulkRenameDialog : Form
 
     public new void Refresh()
     {
-        Plans = BulkRename.Build(paths, find.Text, replace.Text, regex.Checked, matchCase.Checked, pattern.Text, (int)start.Value, (int)digits.Value);
+        Plans = BulkRename.Build(paths, find.Text, replace.Text, regex.Checked, matchCase.Checked, pattern.Text, (int)start.Value, (int)digits.Value,
+            regexReplace: regexReplace);
         preview.BeginUpdate();
         preview.Items.Clear();
         foreach (var plan in Plans)
@@ -142,6 +147,7 @@ internal sealed class BulkRenameDialog : Form
     private string Problem(string key) => text.T(key switch
     {
         "pattern" => "The regular expression is not valid.",
+        "timeout" => "The regular expression took too long. Simplify it and try again.",
         "empty" => "A name would be empty.",
         "invalid" => "A name contains characters that are not allowed.",
         "duplicate" => "Two items would get the same name.",
@@ -150,6 +156,7 @@ internal sealed class BulkRenameDialog : Form
 
     private void Apply()
     {
+        if (!apply.Enabled) return;
         var changes = Plans.Where(plan => plan.Problem is null && plan.NewName != plan.OldName).Select(plan => (plan.Path, plan.NewName)).ToList();
         if (changes.Count == 0) return;
         apply.Enabled = false;
