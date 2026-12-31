@@ -1,4 +1,4 @@
-# Folder Splitter 0.10.3 for Windows
+# Folder Splitter 0.10.4 for Windows
 
 [← Overview and downloads](../README.md) · **English** · [한국어](GUIDE.ko.md) · [日本語](GUIDE.ja.md) · [简体中文](GUIDE.zh-CN.md)
 
@@ -37,7 +37,9 @@ A pane holds up to 32 tabs and a group holds up to 12. You can save 30 groups, 2
 - **Search across folders.** Press `Ctrl+L` and type part of a name. Every space-separated term must occur in the name, in any order and case. Quotes preserve spaces, as in `"meeting notes"`.
 - **Narrow by path.** `Invoices/May` joins the end of a folder name to the beginning of an item name inside it. Type a full folder path to go there directly.
 - **See more results.** The list starts with up to 50 matches. Choose `Show more results` to see up to 200, then 500. Choosing a file opens the containing folder and selects the file. Middle-click a result to open it in a new tab.
-- **Filter this folder.** Press `Ctrl+F` to narrow the current listing by name, even when the command bar is hidden. `Esc` or navigating to another folder clears the filter.
+- **Filter this folder.** In `Ctrl+F`, try `ext:pdf`, `ext:pdf,ppt,pptx`, `report ext:pdf,pptx`, `-ext:csv` (exclude CSV) or `ext:.` (no extension). All name fragments must match. Extensions are alternatives, matched exactly after the last dot, ignoring case.
+- **Filter by extension.** Click the funnel beside search or press `Ctrl+Shift+F`. Check one or more extensions to include or exclude them immediately. Counts cover the whole folder, not just matches. Click × on a filter to remove it, or **Clear extensions** to keep only the name query. Right-click selected files to show or exclude their extensions.
+- **Presets and tabs.** Choose documents, presentations, data, code, images or archives, or save the current include or exclude list under a name. Saved presets are shared across windows. Each tab and pane keeps its own filter, even for the same folder. SFTP filters the loaded listing without another request. Both shortcuts work with the command bar hidden. Press `Esc` in the file list or navigate to another folder to clear the filter.
 
 ### Open a server folder (SFTP)
 
@@ -151,6 +153,7 @@ In a separate 900-request run with Folder Splitter alone, the median was **4.42 
 | `Enter` | Use the highlighted result or load more matches |
 | `Esc` | Dismiss suggestions or clear the folder filter |
 | `Ctrl+F` | Filter in this folder (opens a filter box when the command bar is hidden) |
+| `Ctrl+Shift+F` | Extension filter and presets |
 | `Alt+Left`, `Alt+Right`, `Alt+Up` | Back/forward/parent folder |
 | Mouse back/forward buttons | Back/forward in the pane under the pointer |
 | Right-click back or forward | Recent locations |

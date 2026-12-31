@@ -6,12 +6,15 @@ public sealed partial class ShellViewHost
 {
     internal event Action<IReadOnlyList<string>>? OpenFoldersInNewWindowRequested;
     internal event Action<IReadOnlyList<string>>? AddFoldersToFavoritesRequested;
+    internal event Action<IReadOnlyList<string>, bool>? ExtensionFilterRequested;
 
     private const uint FolderMenuFirstCommand = 1;
     private const uint FolderMenuLastCommand = 0x6FFF;
     private const uint FolderMenuNewTabCommand = 0x7000;
     private const uint FolderMenuNewWindowCommand = 0x7001;
     private const uint FolderMenuFavoritesCommand = 0x7002;
+    private const uint IncludeExtensionsCommand = 0x7003;
+    private const uint ExcludeExtensionsCommand = 0x7004;
     private IContextMenu? activeFolderContextMenu;
     private bool folderMenuAppsArmed, folderMenuF10Handled;
 
@@ -20,10 +23,17 @@ public sealed partial class ShellViewHost
         if (detailsList is not { Handle: var list } || list == 0 || message.HWnd != list) return false;
         if (message.Msg == 0x0100 && message.WParam == 0x5D) // WM_KEYDOWN, VK_APPS
         {
-            if (OpenFoldersInTabsRequested is null) return false;
-            try { if (SelectedTabFolders().Count == 0) return false; }
-            catch (ExternalException) { return false; }
-            folderMenuAppsArmed = true;
+            if (!folderMenuAppsArmed)
+            {
+                try
+                {
+                    bool hasFolders = OpenFoldersInTabsRequested is not null && SelectedTabFolders().Count != 0;
+                    if (!hasFolders && (ExtensionFilterRequested is null || !SelectedPaths().Paths.Any(File.Exists)))
+                        return false;
+                }
+                catch (ExternalException) { return false; }
+                folderMenuAppsArmed = true;
+            }
             message.Result = 0;
             return true; // Reserve the paired keyup so Shell accelerators cannot also open a menu.
         }
@@ -39,7 +49,13 @@ public sealed partial class ShellViewHost
             && OpenInTabNative.GetKeyState(0x10) < 0 && OpenInTabNative.GetKeyState(0x11) >= 0
             && OpenInTabNative.GetKeyState(0x12) >= 0;
         if (!apps && !shiftF10) return false;
-        if (shiftF10 && folderMenuF10Handled) { message.Result = 0; return true; }
+        // TrackPopupMenu can consume the keyup itself. Bit 30 distinguishes a
+        // held-key repeat from the next independent Shift+F10 in this view.
+        if (shiftF10 && folderMenuF10Handled && ((long)message.LParam & (1L << 30)) != 0)
+        {
+            message.Result = 0;
+            return true;
+        }
         var context = Message.Create(list, 0x007B, list, -1); // WM_CONTEXTMENU, focused-item anchor
         if (shiftF10) folderMenuF10Handled = true; // The queued keyup can arrive inside the modal menu loop.
         if (!TryFolderContextMenuMessage(ref context))
@@ -78,7 +94,8 @@ public sealed partial class ShellViewHost
             catch (ExternalException) { return false; } // A failed extension must not escape the native window callback.
             return message.Msg == 0x007B; // Do not enter a second modal popup while this one is tracking.
         }
-        if (message.Msg != 0x007B || view is null || OpenFoldersInTabsRequested is null) return false;
+        if (message.Msg != 0x007B || view is null
+            || (OpenFoldersInTabsRequested is null && ExtensionFilterRequested is null)) return false;
         if (message.LParam != -1)
         {
             var mousePoint = new Point(unchecked((short)(long)message.LParam), unchecked((short)((long)message.LParam >> 16)));
@@ -86,12 +103,18 @@ public sealed partial class ShellViewHost
             var hit = new OpenInTabNative.ListHitTest { Point = mousePoint };
             nint hitResult = OpenInTabNative.HitTest(message.HWnd, 0x1039, 0, ref hit);
             if (hitResult < 0 || hit.Item < 0 || (hit.Flags & 0x000E) == 0)
-                return false; // A selected folder does not turn blank-space/background right-click into an item menu.
+                return false; // A selected item does not turn blank-space right-click into an item menu.
         }
         IReadOnlyList<string> folders;
-        try { folders = SelectedTabFolders(); }
+        string[] extensions;
+        bool multipleFiles;
+        try
+        {
+            folders = OpenFoldersInTabsRequested is null ? [] : SelectedTabFolders();
+            extensions = SelectedMenuExtensions(out multipleFiles);
+        }
         catch (ExternalException) { return false; }
-        if (folders.Count == 0) return false; // Background and file-only menus remain wholly native.
+        if (folders.Count == 0 && extensions.Length == 0) return false;
         Guid menuId = typeof(IContextMenu).GUID;
         IContextMenu menu;
         try
@@ -118,42 +141,20 @@ public sealed partial class ShellViewHost
                 uint flags = 0x10u | (OpenInTabNative.GetKeyState(0x10) < 0 ? 0x100u : 0u); // CANRENAME | EXTENDEDVERBS
                 if (menu.QueryContextMenu(popup, 0, FolderMenuFirstCommand, FolderMenuLastCommand, flags) < 0)
                     return false;
-                RemoveOwnFolderVerb(menu, popup, verbBuffer);
-                uint appItems = 0;
-                if (!HasFolderMenuCommand(menu, popup, verbBuffer, "opennewtab"))
-                {
-                    if (!FolderMenuNative.InsertMenuW(popup, 0, 0x0400, FolderMenuNewTabCommand, text.T("Open in new tab")))
-                        return false; // MF_BYPOSITION | MF_STRING
-                    appItems = 1;
-                }
-                // DefView adds Open in new window outside the raw IContextMenu payload on Win11.
-                // Preserve that host command without depending on DefView's private command IDs.
-                if (OpenFoldersInNewWindowRequested is not null && !HasFolderMenuCommand(menu, popup, verbBuffer, "opennewwindow"))
-                {
-                    if (!FolderMenuNative.InsertMenuW(popup, 1, 0x0400, FolderMenuNewWindowCommand, text.T("Open in new window")))
-                        return false;
-                    appItems = 2;
-                }
-                // Windows' own "Pin to Quick access" (localized as a favorites pin) changes File Explorer only,
-                // so the app's sidebar favorites get their own, explicitly named command next to the app's items.
-                if (AddFoldersToFavoritesRequested is not null
-                    && !FolderMenuNative.InsertMenuW(popup, appItems, 0x0400, FolderMenuFavoritesCommand,
-                        text.T("Add to Folder Splitter favorites")))
-                    return false;
+                if (folders.Count != 0 && !AddFolderMenuCommands(menu, popup, verbBuffer)) return false;
+                // Keep the native file verbs, positions, and submenus ahead of our two commands.
+                if (extensions.Length != 0 && !AddExtensionMenuCommands(popup, multipleFiles)) return false;
             }
             catch (ExternalException) { return false; } // Cleanup below, then the original DefView builds its own menu.
             uint selected = FolderMenuNative.TrackPopupMenuEx(popup, 0x0102, point.X, point.Y, message.HWnd, 0); // RETURNCMD | RIGHTBUTTON
             activeFolderContextMenu = null;
-            if (selected != 0)
+            if (selected is IncludeExtensionsCommand or ExcludeExtensionsCommand)
+                ExtensionFilterRequested?.Invoke(extensions, selected == ExcludeExtensionsCommand);
+            else if (selected != 0)
             {
                 string? verb = null;
                 ExternalException? failure = null;
-                try
-                {
-                    if (selected != FolderMenuNewTabCommand && selected != FolderMenuNewWindowCommand
-                        && selected != FolderMenuFavoritesCommand)
-                        verb = FolderContextMenuVerb(menu, selected, verbBuffer);
-                }
+                try { verb = FolderContextMenuVerb(menu, selected, verbBuffer); }
                 catch (ExternalException error) { failure = error; }
                 if (failure is not null)
                 {
@@ -161,9 +162,11 @@ public sealed partial class ShellViewHost
                     message.Result = 0;
                     return true;
                 }
-                if (selected == FolderMenuNewTabCommand || string.Equals(verb, "opennewtab", StringComparison.OrdinalIgnoreCase))
-                    OpenFoldersInTabsRequested.Invoke(folders, false);
-                else if ((selected == FolderMenuNewWindowCommand || string.Equals(verb, "opennewwindow", StringComparison.OrdinalIgnoreCase))
+                if (folders.Count != 0
+                    && (selected == FolderMenuNewTabCommand || string.Equals(verb, "opennewtab", StringComparison.OrdinalIgnoreCase)))
+                    OpenFoldersInTabsRequested?.Invoke(folders, false);
+                else if (folders.Count != 0
+                    && (selected == FolderMenuNewWindowCommand || string.Equals(verb, "opennewwindow", StringComparison.OrdinalIgnoreCase))
                     && OpenFoldersInNewWindowRequested is { } openWindow)
                     openWindow(folders);
                 else if (selected == FolderMenuFavoritesCommand && AddFoldersToFavoritesRequested is { } addFavorites)
@@ -195,6 +198,58 @@ public sealed partial class ShellViewHost
             Marshal.FreeHGlobal(verbBuffer);
             Marshal.ReleaseComObject(menu);
         }
+    }
+
+    private string[] SelectedMenuExtensions(out bool multipleFiles)
+    {
+        int files = 0;
+        HashSet<string>? extensions = null;
+        if (ExtensionFilterRequested is not null)
+            foreach (string path in SelectedPaths().Paths)
+            {
+                // Use the filesystem name even if Explorer hides extensions or treats a ZIP as a folder.
+                // A shortcut contributes its own extension, not its target's.
+                if (!File.Exists(path)) continue;
+                files++;
+                (extensions ??= new()).Add(FolderFilter.ExtensionOf(Path.GetFileName(path)));
+            }
+        multipleFiles = files > 1;
+        return extensions is null ? [] : [.. extensions];
+    }
+
+    private bool AddExtensionMenuCommands(nint popup, bool multipleFiles)
+    {
+        const uint append = uint.MaxValue, byPosition = 0x0400, separator = 0x0800;
+        return FolderMenuNative.InsertMenuW(popup, append, byPosition | separator, 0, "")
+            && FolderMenuNative.InsertMenuW(popup, append, byPosition, IncludeExtensionsCommand,
+                text.T(multipleFiles ? "Show only selected extensions" : "Show only this extension"))
+            && FolderMenuNative.InsertMenuW(popup, append, byPosition, ExcludeExtensionsCommand,
+                text.T(multipleFiles ? "Exclude selected extensions" : "Exclude this extension"));
+    }
+
+    private bool AddFolderMenuCommands(IContextMenu menu, nint popup, nint verbBuffer)
+    {
+        RemoveOwnFolderVerb(menu, popup, verbBuffer);
+        uint appItems = 0;
+        if (!HasFolderMenuCommand(menu, popup, verbBuffer, "opennewtab"))
+        {
+            if (!FolderMenuNative.InsertMenuW(popup, 0, 0x0400, FolderMenuNewTabCommand, text.T("Open in new tab")))
+                return false; // MF_BYPOSITION | MF_STRING
+            appItems = 1;
+        }
+        // DefView adds Open in new window outside the raw IContextMenu payload on Win11.
+        // Preserve that host command without depending on DefView's private command IDs.
+        if (OpenFoldersInNewWindowRequested is not null && !HasFolderMenuCommand(menu, popup, verbBuffer, "opennewwindow"))
+        {
+            if (!FolderMenuNative.InsertMenuW(popup, 1, 0x0400, FolderMenuNewWindowCommand, text.T("Open in new window")))
+                return false;
+            appItems = 2;
+        }
+        // Windows' own "Pin to Quick access" (localized as a favorites pin) changes File Explorer only,
+        // so the app's sidebar favorites get their own, explicitly named command next to the app's items.
+        return AddFoldersToFavoritesRequested is null
+            || FolderMenuNative.InsertMenuW(popup, appItems, 0x0400, FolderMenuFavoritesCommand,
+                text.T("Add to Folder Splitter favorites"));
     }
 
     private void ReportFolderContextMenuFailure(ExternalException error) =>

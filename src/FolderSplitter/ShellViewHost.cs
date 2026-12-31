@@ -195,7 +195,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         enumerationReady = false;
         SetItemCount(null);
         string folder = ShellNative.Recent;
-        string[] filter = FilterText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var filter = folderFilter;
         var items = await Task.Run(() => RecentItems.Load(folder, filter));
         bool Current() => load == recentLoads && showingRecent && view == shown && !IsDisposed;
         try
@@ -914,20 +914,22 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
         return selected;
     }
 
-    // Quick filter: only names containing every typed fragment are listed. Cleared when the tab navigates.
-    internal string FilterText { get; private set; } = "";
+    // A folder query is local to this tab and clears on navigation.
+    private static readonly FolderFilter EmptyFilter = FolderFilter.Parse("");
+    private FolderFilter folderFilter = EmptyFilter;
+    internal string FilterText => folderFilter.Text;
     internal event EventHandler? FilterChanged;
 
     internal void SetFilter(string text)
     {
         text = text.Trim();
         if (text == FilterText || browser is not IFolderFilterSite site) return;
-        FilterText = text;
+        folderFilter = text.Length == 0 ? EmptyFilter : FolderFilter.Parse(text);
         // The results folder does not ask the folder filter about items added to it, so the list is rebuilt.
         if (showingRecent) LoadRecentItems();
         else
         {
-            site.SetFilter(text.Length == 0 ? null : new NameFilter(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
+            site.SetFilter(text.Length == 0 ? null : new NameFilter(folderFilter));
             view?.Refresh();
         }
         FilterChanged?.Invoke(this, EventArgs.Empty);
@@ -936,7 +938,7 @@ public sealed partial class ShellViewHost : UserControl, IExplorerBrowserEvents
     private void ClearFilterForNavigation()
     {
         if (FilterText.Length == 0 || browser is not IFolderFilterSite site) return;
-        FilterText = "";
+        folderFilter = EmptyFilter;
         site.SetFilter(null);
         FilterChanged?.Invoke(this, EventArgs.Empty);
     }

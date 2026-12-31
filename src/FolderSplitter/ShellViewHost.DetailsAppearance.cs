@@ -49,7 +49,9 @@ public sealed partial class ShellViewHost
             }
             if (manualWidth) return;
             DetailsNative.GetClientRect(list, out var client);
-            int width = client.Right - 4 * DeviceDpi / 96;
+            // Leave room for the DefView leading inset and pixel rounding when
+            // toolbar/filter rows resize the list at a fractional display scale.
+            int width = client.Right - 8 * DeviceDpi / 96;
             if (width <= 0) return;
             if (!checkedColumns && view is IColumnManager columns && !showingRecent)
             {
@@ -76,8 +78,8 @@ public sealed partial class ShellViewHost
                 DetailsNative.SetColumn(list, 0x1060, 1, ref column); // LVM_SETCOLUMNW, LVCF_MINWIDTH
                 SetWidth(list, 1, size);
             }
-            int actual = (int)SendMessage(list, 0x101D, 1, 0);
-            SetWidth(list, 0, Math.Max(90 * DeviceDpi / 96, width - actual - modified));
+            int actual = (int)SendMessage(list, 0x101D, 1, 0) + (int)SendMessage(list, 0x101D, 2, 0);
+            SetWidth(list, 0, Math.Max(90 * DeviceDpi / 96, width - actual));
         }
         finally { settingColumns = false; }
     }

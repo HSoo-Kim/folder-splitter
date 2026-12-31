@@ -323,6 +323,9 @@ public sealed partial class ExplorerPane : UserControl
         // The status line is a caption: a step smaller than the body text.
         FontChanged += (_, _) => status.Font = new Font(Font.FontFamily, Math.Max(7f, Font.SizeInPoints - 1f));
         contents.Controls.Add(emptyHint);
+        // The filter row belongs to the file area. Toggling it must not move
+        // the search field or the funnel underneath an open picker.
+        contents.Controls.Add(extensionStrip);
         InitializeExternalTabDrops();
         emptyHint.Click += (_, _) => FocusAddress();
         Enter += (_, _) => Activated?.Invoke(this, EventArgs.Empty);
@@ -666,6 +669,10 @@ public sealed partial class ExplorerPane : UserControl
         };
         host.NavigationError += (_, message) => SetLocalizedStatus(() => host.ErrorStatus ?? message);
         host.FilterChanged += (_, _) => { if (host == ActiveView) UpdateCommands(); };
+        host.ExtensionFilterRequested += (extensions, exclude) =>
+        {
+            if (host == ActiveView && !host.IsDisposed) FilterBySelection(extensions, exclude);
+        };
         host.Navigated += (_, _) => { if (host == ActiveView) UpdateCommands(locationChanged: true); };
         // A folder the user opens counts as a visit. The folder a restored tab starts on does not, even if it never loads.
         string? lastVisit = countVisit ? null : FolderVisits.NormalizePath(host.LocationPath);
@@ -1316,6 +1323,7 @@ public sealed partial class ExplorerPane : UserControl
         if (archivePath is not null)
             tabMenu.Items.Add(text.T("Extract all"), null, (_, _) => ExtractAll()).AccessibleName = "Extract all";
         tabMenu.Items.Add(text.T("Filter this folder"), null, (_, _) => FocusFolderFilter()).Enabled = ActiveView is not null;
+        tabMenu.Items.Add(text.T("Filter by extension"), null, (_, _) => ShowExtensionFilter()).Enabled = CanFilter;
         tabMenu.Items.Add(text.T("Compare with the other pane"), null, (_, _) => CompareRequested?.Invoke(this, EventArgs.Empty));
         var sort = new ToolStripMenuItem(text.T("Sort")) { Enabled = ActiveView is not null };
         BuildSortMenu(sort);
@@ -1743,6 +1751,7 @@ public sealed partial class ExplorerPane : UserControl
             serverIcons.Dispose();
             searchTimer.Dispose();
             filterTimer.Dispose();
+            picker?.Dispose();
             selectionTimer.Dispose();
             folderSizeTimer.Dispose();
             dragHoverTimer.Dispose();

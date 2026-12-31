@@ -452,6 +452,7 @@ internal static partial class Program
                 Console.WriteLine($"SFTP_UI filter_pairs=20 elapsed_ms={timer.Elapsed.TotalMilliseconds:F1} gdi_delta={(int)resourcesAfter.Gdi - (int)resourcesBefore.Gdi} user_delta={(int)resourcesAfter.User - (int)resourcesBefore.User}");
                 Check(browser.ItemCount == 2 && resourcesAfter.Gdi <= resourcesBefore.Gdi + 5 && resourcesAfter.User <= resourcesBefore.User + 5,
                     "Repeated filters restore all rows without accumulating native handles");
+                await ServerExtensionChecks(form, right, site, tree, Capture);
                 await Search(left, address, "121.5:보고서");
                 Check(left.SearchCandidates.Single().FullPath.EndsWith("/보고서 #1%.txt"), "Non-ASCII, space, # and % survive the address popup");
                 Capture("search", form.OwnedForms.OfType<AddressCandidates>().Single(popup => popup.Visible));

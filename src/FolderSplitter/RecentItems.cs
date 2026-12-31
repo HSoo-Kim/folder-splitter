@@ -6,12 +6,10 @@ namespace QuadExplorer;
 // shortcut targets instead, so dragging, copying and "Copy path" hand over the item itself, not a .lnk file.
 internal static class RecentItems
 {
-    // Absolute ID lists of the files and folders whose names contain every filter fragment, most recently
-    // opened first. The shortcut files are read as data (MS-SHLLINK) without resolving them, which takes a
-    // fraction of the time IShellLink does. Entries Windows records for app activations such as ms-photos:
-    // have no file path and are left out. Only targets on local fixed drives are checked for deletion, so an
-    // offline share or a removed USB drive cannot stall the list. The caller frees each ID list with ILFree.
-    public static List<nint> Load(string folder, IReadOnlyCollection<string> filter)
+    // The shortcut files are read as data (MS-SHLLINK) without resolving them. App activations with no
+    // file path are left out. Only targets on local fixed drives are checked for deletion, so an offline
+    // share or a removed USB drive cannot stall the list.
+    public static List<nint> Load(string folder, FolderFilter filter)
     {
         var items = new List<nint>();
         FileInfo[] links;
@@ -23,45 +21,68 @@ internal static class RecentItems
             or System.Security.SecurityException) { return items; }
         // A shortcut's modified time is when Windows last recorded opening its target.
         Array.Sort(links, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var fixedRoots = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        var path = new char[32768];
-        foreach (var link in links)
+        VisitTargets(links, keepPidls: true, CancellationToken.None, (pidl, name, isDirectory) =>
         {
-            byte[] data;
-            try { data = File.ReadAllBytes(link.FullName); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-            nint pidl;
-            string target;
-            // A damaged shortcut is skipped; the rest of the list still loads.
-            try { if (!Read(data, path, out pidl, out target)) continue; }
-            catch (ArgumentException) { continue; }
-            string name = Path.GetFileName(target.TrimEnd('\\'));
-            if (target.Length == 0 || !seen.Add(target) || Deleted(target, fixedRoots)
-                || filter.Count > 0 && !MatchesFilter(name.Length > 0 ? name : target, filter))
-            {
-                Marshal.FreeCoTaskMem(pidl);
-                continue;
-            }
-            items.Add(pidl);
-        }
+            if (!filter.Matches(name, isDirectory)) return false;
+            items.Add(pidl); // Ownership passes to the caller of Load, who frees it with ILFree.
+            return true;
+        });
         return items;
     }
 
-    private static bool MatchesFilter(string name, IReadOnlyCollection<string> filter)
+    internal static ExtensionInventory GetExtensionInventory(string folder, CancellationToken token)
     {
-        foreach (string fragment in filter)
-            if (!name.Contains(fragment, StringComparison.CurrentCultureIgnoreCase)) return false;
-        return true;
+        token.ThrowIfCancellationRequested();
+        var inventory = new ExtensionInventory();
+        var links = new DirectoryInfo(folder).EnumerateFiles("*.lnk", new EnumerationOptions { IgnoreInaccessible = false });
+        VisitTargets(links, keepPidls: false, token, (_, name, isDirectory) =>
+        {
+            if (!isDirectory) inventory.Add(name);
+            return false;
+        });
+        return inventory;
     }
 
-    private static bool Deleted(string path, Dictionary<string, bool> fixedRoots)
+    private static void VisitTargets(IEnumerable<FileInfo> links, bool keepPidls, CancellationToken token,
+        Func<nint, string, bool, bool> visitor)
     {
-        // Only drive-letter paths: a share or a rooted path without a drive is never checked.
-        if (Path.GetPathRoot(path) is not { Length: 3 } root || root[1] != ':') return false;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fixedRoots = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        char[]? path = null;
+        foreach (var link in links)
+        {
+            token.ThrowIfCancellationRequested();
+            byte[] data;
+            try { data = File.ReadAllBytes(link.FullName); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
+            token.ThrowIfCancellationRequested();
+
+            nint pidl = 0;
+            try
+            {
+                if (!Read(data, ref path, keepPidls, out pidl, out string target) ||
+                    target.Length == 0 || !seen.Add(target)) continue;
+                var attributes = (FileAttributes)BitConverter.ToUInt32(data, 0x18); // Recorded target attributes.
+                if (!TryGetTargetAttributes(target, fixedRoots, ref attributes)) continue;
+
+                string name = Path.GetFileName(target.TrimEnd('\\'));
+                if (visitor(pidl, name.Length > 0 ? name : target, (attributes & FileAttributes.Directory) != 0))
+                    pidl = 0;
+            }
+            catch (ArgumentException) { /* Skip a damaged shortcut. */ }
+            finally { Marshal.FreeCoTaskMem(pidl); }
+        }
+    }
+
+    private static bool TryGetTargetAttributes(string path, Dictionary<string, bool> fixedRoots, ref FileAttributes attributes)
+    {
+        // Use the recorded attributes for non-fixed volumes without contacting the target.
+        if (Path.GetPathRoot(path) is not { Length: 3 } root || root[1] != ':') return true;
         if (!fixedRoots.TryGetValue(root, out bool isFixed))
             fixedRoots[root] = isFixed = new DriveInfo(root).DriveType == DriveType.Fixed;
-        return isFixed && !File.Exists(path) && !Directory.Exists(path);
+        if (!isFixed) return true;
+        try { attributes = File.GetAttributes(path); return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     // The file or folder a shortcut points to, read the same way; empty for a missing or damaged shortcut.
@@ -70,18 +91,14 @@ internal static class RecentItems
         byte[] data;
         try { data = File.ReadAllBytes(shortcut); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
-        try
-        {
-            if (!Read(data, new char[32768], out nint pidl, out string target)) return "";
-            Marshal.FreeCoTaskMem(pidl);
-            return target;
-        }
+        char[]? path = null;
+        try { return Read(data, ref path, keepPidl: false, out _, out string target) ? target : ""; }
         catch (ArgumentException) { return ""; }
     }
 
     // [MS-SHLLINK] https://learn.microsoft.com/openspecs/windows_protocols/ms-shllink/16cb4ca1-9339-4d0c-a68d-bf1d6cc0f943
     // The header, the target's ID list (what IShellLink.GetIDList returns) and LinkInfo, which holds its path.
-    private static bool Read(byte[] data, char[] path, out nint pidl, out string target)
+    private static bool Read(byte[] data, ref char[]? path, bool keepPidl, out nint pidl, out string target)
     {
         pidl = 0;
         target = "";
@@ -93,11 +110,20 @@ internal static class RecentItems
         if (size < 2 || IdList + size > data.Length || !WellFormed(data, IdList, size)) return false;
         int linkInfo = IdList + size;
         bool hasLinkInfo = (flags & 0x2) != 0 && linkInfo + 0x1C <= data.Length; // HasLinkInfo
-        if (hasLinkInfo) target = LinkInfoPath(data, linkInfo);
-        pidl = Marshal.AllocCoTaskMem(size);
-        Marshal.Copy(data, IdList, pidl, size);
-        if (!hasLinkInfo) target = FileSystemPath(pidl, path);
-        return true;
+        if (hasLinkInfo)
+        {
+            target = LinkInfoPath(data, linkInfo);
+            if (!keepPidl || target.Length == 0) return true;
+        }
+        nint item = Marshal.AllocCoTaskMem(size);
+        try
+        {
+            Marshal.Copy(data, IdList, item, size);
+            if (!hasLinkInfo) target = FileSystemPath(item, path ??= new char[32768]);
+            if (keepPidl) { pidl = item; item = 0; }
+            return true;
+        }
+        finally { Marshal.FreeCoTaskMem(item); }
     }
 
     // Each item starts with its 16-bit size; a zero size ends the list exactly at its end.

@@ -43,6 +43,9 @@ internal static partial class Program
                 Check(new[] { "properties", "rename", "copy", "cut", "delete" }
                     .All(verb => singleMenu.Any(entry => entry.Verb == verb)),
                     "wrapped popup retains the original Shell Properties/Rename/Copy/Cut/Delete command offsets");
+                Check(singleMenu.All(entry => entry.Caption is not ("Show only this extension" or "Exclude this extension"
+                    or "Show only selected extensions" or "Exclude selected extensions")),
+                    "folder-only menus do not offer extension filtering");
                 Console.WriteLine($"NATIVE_FOLDER_MENU raw_native_opennewtab={singleMenu.Any(entry => entry.Verb == "opennewtab" && entry.Id != 0x7000)} raw_native_opennewwindow={singleMenu.Any(entry => entry.Verb == "opennewwindow" && entry.Id != 0x7001)}");
 
                 Check(host.SelectPaths([folders[1], folders[2]]) == 2,
@@ -131,18 +134,9 @@ internal static partial class Program
                     "live native submenu initialization is forwarded without replacing Shell extension items");
 
                 host.SelectPaths([folders[0]]);
-                await NftChooseMenu(host, "rename");
-                nint list = NativeAppearanceList(host);
-                nint edit = SendMessage(list, 0x1018, 0, 0); // LVM_GETEDITCONTROL
-                Check(edit != 0 && pane.TabCount == before,
-                    "a real native Rename menu command preserves DefView's in-place label editor");
-                if (edit != 0)
-                {
-                    SendMessage(edit, 0x0100, 0x1B, 1);
-                    SendMessage(edit, 0x0101, 0x1B, unchecked((nint)0xC0000001));
-                    await NativeAppearanceDispatch(host);
-                }
-                Check(Directory.Exists(folders[0]), "cancelling native Rename leaves the owned folder intact");
+                await NftRenameAndCancel(host);
+                Check(pane.TabCount == before && Directory.Exists(folders[0]),
+                    "cancelling native Rename leaves the owned folder intact without opening a tab");
 
                 host.SelectPaths([folders[0]]);
                 await NftProperties(host);
@@ -151,7 +145,7 @@ internal static partial class Program
                 host.SelectPaths([file]);
                 var fileMenu = await NftChooseMenu(host, null);
                 Check(fileMenu.All(entry => entry.Id != 0x7000) && pane.TabCount == before,
-                    "file-only right-click stays native and receives no folder-tab menu command");
+                    "file-only right-click receives no folder-tab menu command");
 
                 host.SelectPaths([folders[2]]);
                 var normalOpen = NavigationSignal(host);
@@ -159,6 +153,8 @@ internal static partial class Program
                 await normalOpen.WaitAsync(TimeSpan.FromSeconds(15));
                 Check(host.LocationPath == folders[2] && pane.ActiveTab == opener && pane.TabCount == before,
                     "original native Open menu command still navigates the current pane through its hosted Shell site");
+
+                await NftFileExtensionMenus(pane, root);
             }
             catch (Exception ex) { failure = ex; }
             finally { form.ExitApplication(); }
@@ -167,7 +163,99 @@ internal static partial class Program
         if (failure is not null) throw new InvalidOperationException("Native folder-tab menu scenario failed.", failure);
     }
 
-    private sealed record NftMenuEntry(int Position, uint Id, string? Verb, bool Selectable, bool Wrapped, bool HasSubmenu);
+    private sealed record NftMenuEntry(int Position, uint Id, string? Verb, string Caption,
+        bool Selectable, bool Wrapped, bool HasSubmenu);
+
+    private static async Task NftRenameAndCancel(ShellViewHost host)
+    {
+        await NftChooseMenu(host, "rename");
+        nint edit = SendMessage(NativeAppearanceList(host), 0x1018, 0, 0); // LVM_GETEDITCONTROL
+        Check(edit != 0, "a real native Rename menu command preserves DefView's in-place label editor");
+        if (edit == 0) return;
+        SendMessage(edit, 0x0100, 0x1B, 1);
+        SendMessage(edit, 0x0101, 0x1B, unchecked((nint)0xC0000001));
+        await NativeAppearanceDispatch(host);
+    }
+
+    private static async Task NftFileExtensionMenus(ExplorerPane pane, string root)
+    {
+        string fixture = Directory.CreateDirectory(Path.Combine(root, "NativeFileExtensionMenus")).FullName;
+        string folder = Directory.CreateDirectory(Path.Combine(fixture, "menu-file-folder.docx")).FullName;
+        string plain = Path.Combine(fixture, "menu-file-no-extension");
+        string txt = Path.Combine(fixture, "menu-file.TXT"), txtCopy = Path.Combine(fixture, "menu-file-copy.txt");
+        string csv = Path.Combine(fixture, "menu-file.csv"), other = Path.Combine(fixture, "unmatched.txt");
+        foreach (string path in new[] { plain, txt, txtCopy, csv, other })
+            File.WriteAllText(path, "Owned native-menu fixture; never launched.");
+
+        var host = pane.ActiveView!;
+        await Navigate(host, () => host.Navigate(fixture));
+        await OitReady(host);
+        await ItemCount(host, 6);
+
+        var requests = new List<(IReadOnlyList<string> Extensions, bool Exclude)>();
+        void Observe(IReadOnlyList<string> extensions, bool exclude) => requests.Add((extensions, exclude));
+        host.ExtensionFilterRequested += Observe;
+        try
+        {
+            Task SeedNameFilter(string query = "menu-file") =>
+                ItemCount(host, () => { pane.FilterBoxText = query; pane.ApplyFilter(); }, 5);
+
+            async Task CheckResult(bool exclude, string[] extensions, params string[] visible)
+            {
+                await ItemCount(host, visible.Length);
+                Check(requests.Count == 1 && requests[0].Exclude == exclude
+                    && requests[0].Extensions.Count == extensions.Length
+                    && requests[0].Extensions.ToHashSet(StringComparer.Ordinal).SetEquals(extensions),
+                    "the chosen popup command emits the raw distinct file extensions and its include/exclude mode once");
+                Check(ListedPaths(host).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(visible),
+                    $"the popup applies its extension rule to the actual Shell rows, preserving the name query: {host.FilterText}");
+                requests.Clear();
+            }
+
+            await SeedNameFilter("menu-file -ext:zip");
+            Check(host.SelectPaths([txt]) == 1, "native extension menu selects the real TXT row");
+            var blank = await NftChooseMenu(host, null, blank: true);
+            Check(blank.All(entry => !entry.Wrapped) && requests.Count == 0,
+                "blank-space right-click with a file selected still opens the unmodified background menu");
+
+            var single = await NftChooseMenu(host, "Show only this extension", txt);
+            Check(single.Any(entry => entry.Caption == "Exclude this extension" && entry.Selectable)
+                && new[] { "open", "rename", "delete", "properties" }
+                    .All(verb => single.Any(entry => entry.Verb == verb && entry.Selectable)),
+                "a single file popup offers both extension actions and preserves ordinary native file verbs");
+            await CheckResult(false, ["txt"], txt, txtCopy);
+            Check(!host.FilterText.Contains("zip", StringComparison.OrdinalIgnoreCase),
+                "selecting an extension in the popup replaces the prior extension clauses");
+
+            Check(host.SelectPaths([txt]) == 1, "native file Rename uses the current filtered row");
+            await NftRenameAndCancel(host);
+            Check(File.Exists(txt) && requests.Count == 0, "native file Rename does not apply an extension rule");
+            host.SelectPaths([txt]);
+            await NftChooseMenu(host, "Exclude this extension", keyboard: Keys.Shift | Keys.F10);
+            await CheckResult(true, ["txt"], folder, plain, csv);
+
+            await SeedNameFilter();
+            Check(host.SelectPaths([txt, txtCopy, csv]) == 3, "native Apps menu retains three selected files");
+            var multi = await NftChooseMenu(host, "Show only selected extensions", keyboard: Keys.Apps);
+            Check(multi.Any(entry => entry.Caption == "Exclude selected extensions" && entry.Selectable)
+                && multi.All(entry => entry.Caption is not "Show only this extension" and not "Exclude this extension"),
+                "the multi-file popup offers the plural extension commands");
+            await CheckResult(false, ["txt", "csv"], txt, txtCopy, csv);
+
+            await SeedNameFilter();
+            Check(host.SelectPaths([txt, txtCopy, folder]) == 3, "native mixed popup includes two files and a dotted folder");
+            var mixed = await NftChooseMenu(host, "Exclude selected extensions", txt);
+            Check(mixed.Any(entry => entry.Verb == "opennewtab"),
+                "a mixed popup leaves its folder commands available alongside the file extension commands");
+            await CheckResult(true, ["txt"], folder, plain, csv);
+
+            Check(host.SelectPaths([plain, folder]) == 2,
+                "a folder selected with one extensionless file does not change the popup to plural commands");
+            await NftChooseMenu(host, "Show only this extension", plain);
+            await CheckResult(false, [""], plain);
+        }
+        finally { host.ExtensionFilterRequested -= Observe; }
+    }
 
     private static async Task NftProperties(ShellViewHost host)
     {
@@ -308,16 +396,16 @@ internal static partial class Program
                     uint state = NftGetMenuState(menu, (uint)i, 0x0400); // MF_BYPOSITION
                     string? verb = id == 0x7000 ? "opennewtab" : id == 0x7001 ? "opennewwindow" : id == 0x7002 ? "addfavorite"
                         : handler is null ? null : NftVerb(handler, id);
-                    entries.Add(new NftMenuEntry(i, id, verb, (state & 0x0803) == 0, handler is not null,
-                        NftGetSubMenu(menu, i) != 0)); // not separator/disabled/grayed
                     var caption = new StringBuilder(512);
                     NftGetMenuString(menu, (uint)i, caption, caption.Capacity, 0x0400);
+                    entries.Add(new NftMenuEntry(i, id, verb, caption.ToString(), (state & 0x0803) == 0, handler is not null,
+                        NftGetSubMenu(menu, i) != 0)); // not separator/disabled/grayed
                     Console.WriteLine($"NATIVE_FOLDER_POPUP position={i} id={id} canonical={verb} caption={caption}");
                 }
                 if (command is null)
                 {
                     opened.TrySetResult(entries);
-                    NftPostMenuKey(window, 0x1B); // Native DefView owns file/background menus, not our list idle observer.
+                    NftPostMenuKey(window, 0x1B); // Unmodified DefView menus may not reach the list's idle observer.
                     return;
                 }
                 if (command == "__submenus")
@@ -340,7 +428,7 @@ internal static partial class Program
                     opened.TrySetResult(entries);
                     return;
                 }
-                var target = entries.SingleOrDefault(entry => entry.Verb == command && entry.Selectable)
+                var target = entries.SingleOrDefault(entry => entry.Selectable && (entry.Verb == command || entry.Caption == command))
                     ?? throw new InvalidOperationException("Actual native popup lacks command: " + command);
                 // MENUPOPUPSTART precedes tracking readiness. Drive the real Win11 popup's
                 // selection/activation messages only after its modal loop reaches WM_ENTERIDLE.

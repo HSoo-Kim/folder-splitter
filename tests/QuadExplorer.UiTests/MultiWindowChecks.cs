@@ -243,6 +243,8 @@ internal static partial class Program
         {
             await MultiWindowReady(window);
             window.GetPane(0).AddTab(fixture);
+            Check(!context.SaveExtensionPreset(new("Docs", ["pdf"])) && context.State.ExtensionPresets.Count == 0,
+                "an unreadable session cannot be replaced by saving a preset");
             Check(!context.SaveSession() && File.ReadAllBytes(session).SequenceEqual(original),
                 "Saving the default window after a failed load cannot overwrite the damaged session");
             context.RestartApplication(window);

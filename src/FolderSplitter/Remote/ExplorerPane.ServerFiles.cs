@@ -141,6 +141,22 @@ public sealed partial class ExplorerPane
         if (browser.HasSelection)
         {
             Item("Download to a local folder...", "", selected, () => DownloadRequested?.Invoke(this));
+            int fileCount = 0;
+            HashSet<string>? extensions = null;
+            foreach (var entry in browser.SelectedEntries())
+            {
+                if (entry.IsDirectory) continue;
+                fileCount++;
+                (extensions ??= new(StringComparer.Ordinal)).Add(FolderFilter.ExtensionOf(entry.Name));
+            }
+            if (extensions != null)
+            {
+                string[] values = [..extensions];
+                Item(fileCount == 1 ? "Show only this extension" : "Show only selected extensions", "", true,
+                    () => FilterBySelection(values, exclude: false));
+                Item(fileCount == 1 ? "Exclude this extension" : "Exclude selected extensions", "", true,
+                    () => FilterBySelection(values, exclude: true));
+            }
             menu.Items.Add(new ToolStripSeparator());
         }
         if (!browser.InTrash)

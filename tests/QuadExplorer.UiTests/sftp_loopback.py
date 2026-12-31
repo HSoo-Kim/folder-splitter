@@ -125,10 +125,22 @@ class Login(asyncssh.SSHServer):
 
 
 class TestFiles(asyncssh.SFTPServer):
-    def __init__(self, chan, chroot=None, wire_counts=None):
+    def __init__(self, chan, chroot=None, wire_counts=None, extension_requests=None):
         super().__init__(chan, chroot=chroot)
         self._wire_counts = wire_counts
         self._read_buckets = {}
+        self._extension_requests = extension_requests
+
+    def record_extension_request(self, action, path):
+        if self._extension_requests is not None and (
+            path == b'/extension-filters' or path.startswith(b'/extension-filters/')
+        ):
+            with self._extension_requests.open('ab') as ledger:
+                ledger.write(action + b'\n')
+
+    def realpath(self, path):
+        self.record_extension_request(b'realpath', path)
+        return super().realpath(path)
 
     def read(self, file_obj, offset, size):
         data = super().read(file_obj, offset, size)
@@ -158,6 +170,7 @@ class TestFiles(asyncssh.SFTPServer):
         return Path(mapped)
 
     async def scandir(self, path):
+        self.record_extension_request(b'list', path)
         if (self.fixture_path(path) / '.qa-deny-listing').is_file():
             raise asyncssh.SFTPPermissionDenied('Listing temporarily denied by fixture')
         if path == b'/projects/catalog/batch/csv':
@@ -206,6 +219,7 @@ class TestFiles(asyncssh.SFTPServer):
         return super().posix_rename(oldpath, newpath)
 
     def stat(self, path):
+        self.record_extension_request(b'stat', path)
         if path == b'/.qa-disconnect':
             self.channel.get_connection().abort()
         if path == b'/projects/edits/guarded/file.txt':
@@ -230,6 +244,8 @@ async def main():
         public_keys = {'qa': key.convert_to_public(), 'qa-encrypted': encrypted_key.convert_to_public()}
         connections = root / 'credential-connections.log'
         connections.touch()
+        extension_requests = root / 'extension-requests.log'
+        extension_requests.touch()
         server_hash = os.environ.get('FS_QA_SFTP_SERVER_HASH') == '1'
         ledger_path = root / 'hash-events.log'
         wire_counts = {'large': 0, 'stage': 0}
@@ -253,11 +269,12 @@ async def main():
                     (data / 'projects' / 'catalog' / 'batch' / 'csv').mkdir(parents=True)
                 counts = wire_counts if (name == 'source' and server_hash) else None
                 connection_log = connections if name == 'source' else None
+                request_log = extension_requests if name == 'source' else None
                 listen_kwargs = {
                     'server_factory': lambda log=connection_log: Login(password, public_keys, log),
                     'server_host_keys': [asyncssh.generate_private_key('ssh-ed25519')],
-                    'sftp_factory': lambda channel, base=data, c=counts: TestFiles(
-                        channel, chroot=str(base), wire_counts=c
+                    'sftp_factory': lambda channel, base=data, c=counts, log=request_log: TestFiles(
+                        channel, chroot=str(base), wire_counts=c, extension_requests=log
                     ),
                 }
                 if name == 'source' and server_hash:

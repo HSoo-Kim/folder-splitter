@@ -846,18 +846,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         };
         languageBindings.Add(() => languageSelector.ToolTipText = text.T("Choose UI language"));
         languageSelector.ToolTipText = text.T("Choose UI language");
-        // Drawn by the app, so the box follows the theme's colors instead of staying a white system box.
-        languageSelector.ComboBox.DrawMode = DrawMode.OwnerDrawFixed;
         Theme.ThemeComboBox(languageSelector.ComboBox);
-        languageSelector.ComboBox.DrawItem += (_, e) =>
-        {
-            if (e.Index < 0) return;
-            bool highlighted = e.State.HasFlag(DrawItemState.Selected) && !e.State.HasFlag(DrawItemState.ComboBoxEdit);
-            using var back = new SolidBrush(highlighted ? Theme.Selected : Theme.Surface);
-            e.Graphics.FillRectangle(back, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, languageSelector.Items[e.Index]?.ToString(), e.Font ?? Font, e.Bounds, Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        };
         toolbar.Items.Add(languageSelector);
         toolbar.Items.Add(languageLabel);
         toolbar.Items.Add(themeButton); // Right-aligned items run right to left: theme sits left of the language label.
@@ -3123,6 +3112,8 @@ public sealed partial class MainForm : Form, IMessageFilter
             case Keys.Alt | Keys.Shift | Keys.C: Active.ActiveGroupCommand(close: false); break;
             case Keys.Alt | Keys.Shift | Keys.W: Active.ActiveGroupCommand(close: true); break;
             case Keys.Control | Keys.F: Active.FocusFolderFilter(); break;
+            case Keys.Control | Keys.Shift | Keys.F: Active.ShowExtensionFilter(); break;
+            case Keys.Escape when Active.ClearFocusedFilter(): break;
             case Keys.Control | Keys.Shift | Keys.C: Active.CopySelectionPaths(); break;
             case Keys.Control | Keys.Alt | Keys.C: TransferSelection(move: false); break;
             case Keys.Control | Keys.Alt | Keys.X: TransferSelection(move: true); break;

@@ -411,6 +411,37 @@ public sealed partial class FolderSplitterApplicationContext : ApplicationContex
         return owner.AddSavedGroup(saved);
     }
 
+    internal bool SaveExtensionPreset(ExtensionPreset preset)
+    {
+        if (protectSession || SessionStore.NormalizeExtensionPreset(preset, rejectInvalid: true) is not { } normalized)
+            return false;
+
+        int index = State.ExtensionPresets.FindIndex(item =>
+            string.Equals(item.Name, normalized.Name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0 && State.ExtensionPresets.Count >= SessionStore.ExtensionPresetLimit) return false;
+
+        var updated = new List<ExtensionPreset>(State.ExtensionPresets);
+        if (index < 0) updated.Add(normalized);
+        else updated[index] = normalized;
+        State = State with { ExtensionPresets = updated };
+        ScheduleSave();
+        return true;
+    }
+
+    internal void DeleteExtensionPreset(string name)
+    {
+        if (protectSession || SessionStore.NormalizeExtensionPresetName(name) is not { } normalized) return;
+
+        int index = State.ExtensionPresets.FindIndex(item =>
+            string.Equals(item.Name, normalized, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+
+        var updated = new List<ExtensionPreset>(State.ExtensionPresets);
+        updated.RemoveAt(index);
+        State = State with { ExtensionPresets = updated };
+        ScheduleSave();
+    }
+
     internal void Activated(MainForm window)
     {
         if (!shuttingDown && !restoringWindows && windows.Contains(window) && LastActiveWindow != window)

@@ -395,7 +395,11 @@ internal static class Theme
     }
     private static void RoundMenu(object? sender, EventArgs e)
     {
-        if (sender is not ToolStripDropDown popup || !popup.IsHandleCreated) return;
+        if (sender is ToolStripDropDown { IsHandleCreated: true } popup) RoundPopup(popup);
+    }
+
+    internal static void RoundPopup(Control popup)
+    {
         // DWM owns the shadow and corner clipping on Windows 11; older systems keep native shadows.
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
@@ -508,6 +512,16 @@ internal static class Theme
     // app's own rounded field and chevron over them after every system paint; the owner-drawn text stays.
     internal static void ThemeComboBox(ComboBox box)
     {
+        box.DrawMode = DrawMode.OwnerDrawFixed;
+        box.DrawItem += (_, e) =>
+        {
+            if (e.Index < 0) return;
+            bool highlighted = e.State.HasFlag(DrawItemState.Selected) && !e.State.HasFlag(DrawItemState.ComboBoxEdit);
+            using var back = new SolidBrush(highlighted ? Selected : Surface);
+            e.Graphics.FillRectangle(back, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, box.Items[e.Index]?.ToString(), e.Font ?? box.Font, e.Bounds, Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        };
         var frame = new ComboFrame(box);
         if (box.IsHandleCreated) frame.AssignHandle(box.Handle);
         box.HandleCreated += (_, _) => frame.AssignHandle(box.Handle);

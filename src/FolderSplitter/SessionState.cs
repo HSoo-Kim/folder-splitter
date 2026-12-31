@@ -77,6 +77,8 @@ public sealed record CustomColorPair
     public string? Accent { get; init; }
 }
 
+public sealed record ExtensionPreset(string Name, string[] Extensions);
+
 public sealed record SessionState
 {
     public string Language { get; init; } = "ko";
@@ -116,6 +118,7 @@ public sealed record SessionState
     public List<PaneState> Panes { get; init; } = [];
     public List<string> Favorites { get; init; } = [];
     public List<SavedTabGroup> SavedGroups { get; init; } = [];
+    public List<ExtensionPreset> ExtensionPresets { get; init; } = [];
     public List<string> DeletedFavorites { get; init; } = [];
     public bool ExplorerFavoritesImported { get; init; }
     public int ActivePane { get; init; }
@@ -146,6 +149,9 @@ public static class SessionStore
     public const string CustomTheme = "custom";
     public const int RecentCustomColorLimit = 6;
     public const int SavedGroupLimit = 30;
+    internal const int ExtensionPresetLimit = 32;
+    internal const int ExtensionPresetNameLimit = 48;
+    internal const int ExtensionPresetExtensionLimit = 256;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static string DefaultPath => Path.Combine(
@@ -347,6 +353,7 @@ public static class SessionStore
             DeletedFavorites = NormalizeFavorites(state.DeletedFavorites),
             Workspaces = NormalizeWorkspaces(state.Workspaces),
             SavedGroups = NormalizeSavedGroups(state.SavedGroups),
+            ExtensionPresets = NormalizeExtensionPresets(state.ExtensionPresets),
             FrequentFolders = FolderVisits.Normalize(state.FrequentFolders),
             AutoRestartMemory = state.AutoRestartMemory is 0 or 100 or 200 or 300 or 500 ? state.AutoRestartMemory : 100,
             Windows = windows,
@@ -444,6 +451,57 @@ public static class SessionStore
             if (result.Count == SavedGroupLimit) break;
         }
         return result;
+    }
+
+    private static List<ExtensionPreset> NormalizeExtensionPresets(List<ExtensionPreset>? source)
+    {
+        var presets = new List<ExtensionPreset>();
+        if (source is null || source.Count == 0) return presets;
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in source)
+        {
+            var preset = NormalizeExtensionPreset(candidate, rejectInvalid: false);
+            if (preset is null || !names.Add(preset.Name)) continue;
+            presets.Add(preset);
+            if (presets.Count == ExtensionPresetLimit) break;
+        }
+        return presets;
+    }
+
+    internal static string? NormalizeExtensionPresetName(string? name)
+    {
+        if (name is null) return null;
+        foreach (char c in name)
+            if (char.IsControl(c)) return null;
+        name = name.Trim();
+        return name.Length is > 0 and <= ExtensionPresetNameLimit ? name : null;
+    }
+
+    internal static ExtensionPreset? NormalizeExtensionPreset(ExtensionPreset? preset, bool rejectInvalid)
+    {
+        if (NormalizeExtensionPresetName(preset?.Name) is not { } name
+            || preset?.Extensions is not { Length: > 0 } source
+            || (rejectInvalid && source.Length > ExtensionPresetExtensionLimit))
+            return null;
+
+        var extensions = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string? extension in source)
+        {
+            if (extension is null || !FolderFilter.IsValidSuffix(extension.AsSpan()))
+            {
+                if (rejectInvalid) return null;
+                continue;
+            }
+
+            // Empty means extensionless; spaces and commas are literal suffix characters.
+            string normalized = extension.ToLowerInvariant();
+            if (!seen.Add(normalized)) continue;
+            extensions.Add(normalized);
+            if (extensions.Count == ExtensionPresetExtensionLimit) break;
+        }
+        return extensions.Count == 0 ? null : new ExtensionPreset(name, extensions.ToArray());
     }
 
     private static string NormalizeTabGroupColor(string? color) => color?.Trim().ToLowerInvariant() switch

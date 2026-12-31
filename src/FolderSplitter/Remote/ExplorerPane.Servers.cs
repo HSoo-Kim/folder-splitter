@@ -86,6 +86,8 @@ public sealed partial class ExplorerPane
             if (browser != ActiveRemote) return;
             UpdateDownload();
             RenderItemCount();
+            SyncFolderFilter();
+            if (browser.CanTransfer) picker?.SetInventory(browser.GetExtensionInventory());
         };
         browser.ListingChanged += () =>
         {
@@ -343,7 +345,8 @@ public sealed partial class ExplorerPane
         upload.DropDownButtonWidth = download.DropDownButtonWidth = (compact ? 15 : 20) * dpi / 96;
         download.Margin = new Padding(5 * dpi / 96, upload.Margin.Top, 0, upload.Margin.Bottom);
         int room = commands.ClientSize.Width - (compact ? 81 : 103) * dpi / 96
-            - serverFiles.GetPreferredSize(Size.Empty).Width - serverFiles.Margin.Horizontal;
+            - serverFiles.GetPreferredSize(Size.Empty).Width - serverFiles.Margin.Horizontal
+            - extensionButton.GetPreferredSize(Size.Empty).Width - extensionButton.Margin.Horizontal;
         int Width(string label) => TextRenderer.MeasureText(label, commands.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
         string arrow = alias == null ? "↓ " : "→ ";
         string up = compact ? "↑" : "↑ ";
@@ -353,6 +356,10 @@ public sealed partial class ExplorerPane
             outgoing = text.T("Download to pane {0}", folder);
         if (Width(incoming) + Width(outgoing) > room)
             outgoing = pane == 0 ? text.T("Download") : text.T(alias == null ? "Download to pane {0}" : "To pane {0}", pane);
+        // The arrow already indicates download. Keep both endpoints visible
+        // before sacrificing the server name to make room for the filter tools.
+        if (compact && pane > 0 && alias == null && Width(incoming) + Width(outgoing) > room)
+            outgoing = $"{text.T("Local")} {pane}";
         download.Text = arrow + outgoing.Replace("&", "&&");
         if (browser.InTrash) return;
         if (Width(incoming) + Width(outgoing) > room) incoming = text.T("Upload");
@@ -374,7 +381,7 @@ public sealed partial class ExplorerPane
             commands.SuspendLayout();
             foreach (ToolStripItem item in commands.Items)
             {
-                if (item == filter || item == extract || item == findHere) continue;
+                if (item == filter || item == extract || item == findHere || item == extensionButton) continue;
                 if (item == upload) item.Available = remote && !trash;
                 else if (item == serverRestore) item.Available = trash;
                 else item.Available = item == download || item == serverFiles ? remote : !remote;
@@ -389,6 +396,7 @@ public sealed partial class ExplorerPane
         bool connected = ActiveRemote?.CanTransfer == true;
         tabMenu.Items.Add(text.T("Refresh    F5"), null, (_, _) => RefreshFolder()).Enabled = connected;
         tabMenu.Items.Add(text.T("Filter this folder"), null, (_, _) => FocusFolderFilter()).Enabled = connected;
+        tabMenu.Items.Add(text.T("Filter by extension"), null, (_, _) => ShowExtensionFilter()).Enabled = connected;
         if (connected) AddSearchFolderAction(tabMenu.Items, ActiveRemote!);
         if (ActiveRemote is { InTrash: false }) tabMenu.Items.Add(ServerDotfilesItem());
         tabMenu.Items.Add(text.T("Copy folder path"), null, (_, _) => CopyPath());

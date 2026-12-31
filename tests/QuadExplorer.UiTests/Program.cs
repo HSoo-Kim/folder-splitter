@@ -237,6 +237,13 @@ internal static partial class Program
                 Console.WriteLine($"EXTRACT_RESULT checks={checks} failures={failures}");
                 return failures == 0 ? 0 : 1;
             }
+            if (args is ["--extension-filter"] or ["--command-bar"])
+            {
+                if (args[0] == "--extension-filter") RunExtensionFilterScenario(root);
+                else RunCommandBarPreferenceScenario(root);
+                Console.WriteLine($"{args[0]} checks={checks} failures={failures}");
+                return failures == 0 ? 0 : 1;
+            }
             if (args is ["--explorer-parity"])
             {
                 RunExplorerParityScenario(root);
@@ -512,6 +519,7 @@ internal static partial class Program
             RunCustomColorsScenario(root);
             RunBreadcrumbDpiScenario(root, null);
             RunExplorerParityScenario(root);
+            RunExtensionFilterScenario(root);
             RunExtractScenario(root);
             RunResizeMetric(root);
         }

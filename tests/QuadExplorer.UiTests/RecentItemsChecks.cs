@@ -63,6 +63,16 @@ internal static partial class Program
                 host.SetFilter("report");
                 await ItemCount(host, 1);
                 Check(ListedPaths(host).SequenceEqual([report], StringComparer.OrdinalIgnoreCase), "the quick filter narrows the recent list");
+                var types = await host.GetExtensionInventoryAsync(default);
+                Check(types.Total == 2 && types.Counts.GetValueOrDefault("pdf") == 1 && types.Counts.GetValueOrDefault("txt") == 1,
+                    "Recent counts unfiltered unique targets, not duplicates, directories, broken shortcuts or .lnk files");
+                host.SetFilter("-ext:pdf");
+                await ItemCount(host, 2);
+                Check(ListedPaths(host).SequenceEqual([folder, notes], StringComparer.OrdinalIgnoreCase),
+                    "Recent exclusion keeps direct targets and ordinary directories");
+                host.SetFilter("ext:txt");
+                await ItemCount(host, 1);
+                Check(ListedPaths(host).SequenceEqual([notes], StringComparer.OrdinalIgnoreCase), "Recent inclusion uses the target extension");
                 host.SetFilter("");
                 await ItemCount(host, expected.Length);
 

@@ -74,17 +74,17 @@ public sealed partial class ExplorerPane
         languageBindings.Add(() => compare.ToolTipText = text.T("Compare with the other pane"));
         commands.Items.Add(compare);
         filter.AccessibleName = $"Pane {PaneNumber} filter";
-        filter.TextChanged += (_, _) => { filterTimer.Stop(); filterTimer.Start(); };
+        filter.TextChanged += (_, _) => ScheduleFilter();
         filter.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Escape) { filter.Clear(); ApplyFilter(); FocusFiles(); e.SuppressKeyPress = true; }
-            else if (e.KeyCode == Keys.Enter) { ApplyFilter(); FocusFiles(); e.SuppressKeyPress = true; }
+            if (e.KeyCode == Keys.Enter) { ApplyFilter(); FocusFiles(); e.SuppressKeyPress = true; }
         };
-        filterTimer.Tick += (_, _) => ApplyFilter();
+        filterTimer.Tick += (_, _) => { if (PendingHere) ApplyFilter(); else SyncFolderFilter(); };
         Theme.ThemeCue(filter.TextBox, () => text.T(ActiveRemote != null ? "Search folder" : filter.Width < 125 * DeviceDpi / 96 ? "Filter" : "Filter this folder"));
         languageBindings.Add(() => filter.ToolTipText = text.T("Filter this folder (Ctrl+F)"));
         languageBindings.Add(SetFilterCue);
         commands.Items.Add(filter);
+        ConfigureExtensionFilter();
         ConfigureTransfers();
         foreach (var (button, name, tip) in new[]
         {
@@ -295,6 +295,7 @@ public sealed partial class ExplorerPane
             browser.SetFilter(filter.Text);
             RenderItemCount();
         }
+        SyncFolderFilter();
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string FilterBoxText { get => filter.Text; set => filter.Text = value; }
@@ -321,9 +322,7 @@ public sealed partial class ExplorerPane
         if (locationChanged || (count != 1 && archivePath is not null && !BrowsingArchive(CurrentPath, archivePath)))
             SetExtractSource(null);
         ScheduleSelectionSummary();
-        filterTimer.Stop();
-        string active = view?.FilterText ?? ActiveRemote?.FilterText ?? "";
-        if (filter.Text.Trim() != active) filter.Text = active;
+        SyncFolderFilter();
     }
 
     private void SetExtractSource(string? source)
@@ -416,9 +415,11 @@ public sealed partial class ExplorerPane
             room -= extract.Width;
         }
         // Keep the magnifier on the strip; less important commands can move to overflow.
-        filter.Available = room >= Scaled(transfers ? 84 : 70);
+        // On a medium-width local pane let the last optional command overflow
+        // rather than displacing the editable field with the new funnel button.
+        filter.Available = room >= Scaled(transfers ? 84 : 42);
         findHere.Available = !filter.Available;
-        if (filter.Available) filter.Width = Math.Min(Scaled(220), room);
+        if (filter.Available) filter.Width = Math.Clamp(room, Scaled(70), Scaled(220));
         // Width changes can reveal the filter while the strip is already laying out. Finish its new
         // preferred height now so the next browser resize does not shift the file list a second time.
         int height = commands.GetPreferredSize(new Size(commands.Width, 0)).Height;

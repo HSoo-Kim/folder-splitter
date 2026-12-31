@@ -425,6 +425,35 @@ public sealed class UiText
         ["Filter"] = ("필터", "筛选", "絞り込み"),
         ["Filter this folder"] = ("폴더 내에서 찾기", "筛选此文件夹", "このフォルダーを絞り込む"),
         ["Filter this folder (Ctrl+F)"] = ("폴더 내에서 찾기 (Ctrl+F)", "筛选此文件夹 (Ctrl+F)", "このフォルダーを絞り込む (Ctrl+F)"),
+        ["Filter by extension"] = ("확장자 필터", "按扩展名筛选", "拡張子で絞り込む"),
+        ["Find an extension"] = ("확장자 찾기", "查找扩展名", "拡張子を検索"),
+        ["Active extension filters"] = ("적용 중인 확장자 필터", "已应用的扩展名筛选条件", "適用中の拡張子フィルター"),
+        ["Clear extensions"] = ("확장자 초기화", "清除扩展名", "拡張子をクリア"),
+        ["Remove filter: {0}"] = ("필터 해제: {0}", "移除筛选条件：{0}", "フィルターを解除：{0}"),
+        ["Show only this extension"] = ("이 확장자만 보기", "只显示此扩展名", "この拡張子だけを表示"),
+        ["Exclude this extension"] = ("이 확장자 제외", "排除此扩展名", "この拡張子を除外"),
+        ["Show only selected extensions"] = ("선택한 파일의 확장자만 보기", "只显示所选文件的扩展名", "選択したファイルの拡張子だけを表示"),
+        ["Exclude selected extensions"] = ("선택한 파일의 확장자 제외", "排除所选文件的扩展名", "選択したファイルの拡張子を除外"),
+        ["No extension"] = ("확장자 없음", "无扩展名", "拡張子なし"),
+        ["Include ({0})"] = ("포함 ({0})", "包含 ({0})", "含める ({0})"),
+        ["Exclude ({0})"] = ("제외 ({0})", "排除 ({0})", "除外 ({0})"),
+        ["{0} files · {1} extensions"] = ("파일 {0}개 · 확장자 {1}종", "{0} 个文件 · {1} 种扩展名", "ファイル {0} 件 · 拡張子 {1} 種類"),
+        ["Cannot list the extensions in this folder."] = ("이 폴더의 확장자를 불러올 수 없습니다.", "无法列出此文件夹中的扩展名。", "このフォルダーの拡張子を取得できません。"),
+        ["Choose a preset"] = ("프리셋 선택", "选择预设", "プリセットを選択"),
+        ["Papers and documents"] = ("논문·문서", "论文和文档", "論文・文書"),
+        ["Presentations"] = ("발표자료", "演示文稿", "プレゼン資料"),
+        ["Data files"] = ("데이터", "数据", "データ"),
+        ["Source code"] = ("코드", "代码", "コード"),
+        ["Images"] = ("이미지", "图像", "画像"),
+        ["Archives"] = ("압축파일", "压缩文件", "圧縮ファイル"),
+        ["Save as preset..."] = ("프리셋으로 저장...", "保存为预设...", "プリセットとして保存..."),
+        ["No matching extensions."] = ("일치하는 확장자가 없습니다.", "没有匹配的扩展名。", "一致する拡張子がありません。"),
+        ["Preset name"] = ("프리셋 이름", "预设名称", "プリセット名"),
+        ["Preset saved."] = ("프리셋을 저장했습니다.", "预设已保存。", "プリセットを保存しました。"),
+        ["Preset deleted."] = ("프리셋을 삭제했습니다.", "预设已删除。", "プリセットを削除しました。"),
+        ["Replace the preset '{0}'?"] = ("‘{0}’ 프리셋을 덮어쓸까요?", "替换预设“{0}”？", "プリセット「{0}」を上書きしますか？"),
+        ["Delete the preset '{0}'?"] = ("‘{0}’ 프리셋을 삭제할까요?", "删除预设“{0}”？", "プリセット「{0}」を削除しますか？"),
+        ["Could not save this preset. Check the name or preset limit ({0})."] = ("프리셋 이름과 최대 개수({0}개)를 확인하세요.", "请检查预设名称和数量上限 ({0})。", "プリセット名と上限 ({0} 件) を確認してください。"),
         ["Name"] = ("이름", "名称", "名前"),
         ["Date modified"] = ("수정한 날짜", "修改日期", "更新日時"),
         ["Type"] = ("유형", "类型", "種類"),
@@ -772,6 +801,7 @@ public sealed class UiText
             Ctrl+L / Alt+D   주소창
             PgUp / PgDn   주소창 검색 결과를 한 화면씩 이동
             Ctrl+F   폴더 내에서 찾기
+            Ctrl+Shift+F   확장자 필터
             Alt+Left / Right / Up   뒤로, 앞으로, 상위 폴더
             마우스 뒤로 / 앞으로 버튼   포인터가 있는 영역에서 뒤로, 앞으로
             Win+Alt+E   어디서나 Folder Splitter 불러오기 (다시 누르면 알림 영역으로 숨기기)
@@ -836,6 +866,7 @@ public sealed class UiText
             Ctrl+L / Alt+D   地址栏
             PgUp / PgDn   在地址栏搜索结果中向上或向下翻页
             Ctrl+F   筛选此文件夹
+            Ctrl+Shift+F   按扩展名筛选
             Alt+Left / Right / Up   后退、前进、上级文件夹
             鼠标后退 / 前进键   在指针所在区域后退、前进
             Win+Alt+E   随时调出 Folder Splitter（再按一次隐藏到通知区域）
@@ -900,6 +931,7 @@ public sealed class UiText
             Ctrl+L / Alt+D   アドレス バー
             PgUp / PgDn   アドレス バーの検索結果を 1 ページずつ移動
             Ctrl+F   このフォルダーを絞り込む
+            Ctrl+Shift+F   拡張子で絞り込む
             Alt+Left / Right / Up   戻る、進む、上のフォルダー
             マウスの戻る / 進むボタン   ポインターがあるペインで戻る、進む
             Win+Alt+E   どこからでも Folder Splitter を前面に（もう一度で通知領域に隠す）
@@ -966,6 +998,7 @@ public sealed class UiText
         Ctrl+L / Alt+D   Address bar
         PgUp / PgDn   Move a page at a time in address bar results
         Ctrl+F   Filter this folder
+        Ctrl+Shift+F   Filter by extension
         Alt+Left / Right / Up   Back, forward, parent
         Mouse back / forward buttons   Back, forward in the pane under the pointer
         Win+Alt+E   Bring Folder Splitter to the front from anywhere (again: hide to the notification area)

@@ -21,6 +21,27 @@ internal static class ShellNative
     public static extern int SHGetNameFromIDList(nint pidl, uint nameType, out nint name);
 
     [DllImport("shell32.dll")]
+    public static extern int SHGetDesktopFolder([MarshalAs(UnmanagedType.Interface)] out IShellFolder folder);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHBindToObject(nint parent, nint pidl, nint bindingContext, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellFolder folder);
+
+    [DllImport("shell32.dll")]
+    private static extern void SHGetSetSettings(ref ShellState state, uint mask, [MarshalAs(UnmanagedType.Bool)] bool set);
+
+    // The first DWORD contains the SHELLSTATE bits we read; the remaining fields are unused here.
+    [StructLayout(LayoutKind.Sequential, Size = 32)]
+    private struct ShellState { public uint Flags; }
+
+    public static (bool ShowHidden, bool ShowSuperHidden) FileVisibility()
+    {
+        var state = new ShellState();
+        SHGetSetSettings(ref state, 0x00040001, false); // SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN
+        return ((state.Flags & 1) != 0, (state.Flags & (1u << 15)) != 0);
+    }
+
+    [DllImport("shell32.dll")]
     public static extern nint ILFindLastID(nint pidl);
 
     [DllImport("shell32.dll")]
@@ -50,6 +71,23 @@ internal static class ShellNative
         if (SHGetNameFromIDList(pidl, nameType, out nint value) < 0) return null;
         try { return Marshal.PtrToStringUni(value); }
         finally { Marshal.FreeCoTaskMem(value); }
+    }
+
+    public static bool IsFile(IShellFolder folder, nint item)
+    {
+        const uint stream = 0x00400000, folderAttribute = 0x20000000, fileSystem = 0x40000000;
+        uint attributes = stream | folderAttribute | fileSystem;
+        // An archive can be both a browsable Shell folder and a file (stream); a directory is not.
+        return folder.GetAttributesOf(1, in item, ref attributes) >= 0 &&
+            ((attributes & stream) != 0 || (attributes & (folderAttribute | fileSystem)) == fileSystem);
+    }
+
+    public static string? FileName(nint pidl)
+    {
+        // ZIP members have no filesystem path but have a parsing name, even when their labels hide extensions.
+        string? parsing = Name(pidl, 0x80058000) ?? Name(pidl, 0x80018001); // FILESYSPATH or PARENTRELATIVEPARSING
+        string? name = Path.GetFileName(parsing);
+        return string.IsNullOrEmpty(name) ? null : name;
     }
 }
 
@@ -275,6 +313,25 @@ public interface IFolderFilter
 {
     [PreserveSig] int ShouldShow([MarshalAs(UnmanagedType.IUnknown)] object folder, nint folderIdList, nint itemIdList);
     [PreserveSig] int GetEnumFlags([MarshalAs(UnmanagedType.IUnknown)] object folder, nint folderIdList, ref nint window, ref uint flags);
+}
+
+// Only the called methods have typed signatures; the remaining slots preserve IShellFolder's vtable order.
+[ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellFolder
+{
+    void ParseDisplayName();
+    [PreserveSig] int EnumObjects(nint window, uint flags, [MarshalAs(UnmanagedType.Interface)] out IEnumIdList? items);
+    void BindToObject();
+    void BindToStorage();
+    void CompareIDs();
+    void CreateViewObject();
+    [PreserveSig] int GetAttributesOf(uint count, in nint items, ref uint attributes);
+}
+
+[ComImport, Guid("000214F2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEnumIdList
+{
+    [PreserveSig] int Next(uint count, out nint item, out uint fetched);
 }
 
 // The folder ExplorerBrowser.FillFromObject creates: it lists items added from anywhere in the namespace.

@@ -18,6 +18,7 @@ internal sealed class SftpBrowser : UserControl
     private const int IconLinkFolder = 2;
     private const int IconLinkFile = 3;
     private const int MaxHistory = 100;
+    private static readonly FolderFilter EmptyFilter = FolderFilter.Parse("");
     private readonly Dictionary<string, int> fileTypes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> queuedTypes = [];
     private bool loadingTypes;
@@ -47,9 +48,12 @@ internal sealed class SftpBrowser : UserControl
     private readonly ListViewItem?[] rowCache = new ListViewItem[96];
     private readonly List<string> history = [];
     private int historyIndex = -1;
-    private string filterText = "";
+    private FolderFilter filter = EmptyFilter;
+    private ExtensionInventory? extensionInventory;
     private bool showDotfiles;
     private bool hasDotfiles;
+    // The vault must expose the entire batch, including a deleted .env.
+    private bool HideDotfiles => hasDotfiles && !showDotfiles && !InTrash;
     private int sortColumn;
     private bool sortDescending;
     private bool userResizedColumns;
@@ -319,13 +323,15 @@ internal sealed class SftpBrowser : UserControl
         var cts = new CancellationTokenSource();
         loadCancellation = cts;
 
+        bool retainSelection = !pathChanged && selectName == null;
+        var selected = retainSelection ? SelectedNames() : null;
+        string? focus = retainSelection ? CurrentFocusedItemName() : selectName;
+
         Connection = site;
         LocationPath = nextLocation;
         RecordHistory(normalized, remember);
-        // A save refreshes metadata, not the user's current filter. Clear it only
-        // when navigating away or revealing a target it would otherwise hide.
-        if (pathChanged || (selectName != null && filterText.Length > 0 &&
-            !NameFilter.Matches(selectName, filterText.Split(' ', StringSplitOptions.RemoveEmptyEntries)))) filterText = "";
+        if (pathChanged) filter = EmptyFilter;
+        var originalFilter = filter;
 
         // Never leave previous directory entries visible or draggable under the new path.
         entries.Clear();
@@ -362,12 +368,19 @@ internal sealed class SftpBrowser : UserControl
                     entries.Add(item);
                 }
             }
+            // Same-folder refreshes keep the query. An explicit reveal can clear it only
+            // for a real target and only if no newer query was entered during the request.
+            if (selectName != null && filter.Text.Length > 0 && ReferenceEquals(filter, originalFilter) &&
+                entries.Find(item => item.Name == selectName) is { } target &&
+                (!HideDotfiles || !target.Name.StartsWith('.')) && !filter.Matches(target.Name, target.IsDirectory))
+                filter = EmptyFilter;
+
             errorMessageBuilder = null;
             state = ViewState.Connected;
             // Size the visible HWND before setting its virtual row count. Otherwise the first
             // range is computed for the temporary hidden tab, leaving a horizontal scrollbar.
             UpdateViewStateUi();
-            PopulateListView(selectName, sort: true);
+            PopulateListView(selectName, selected, focus, sort: true);
             UpdateListState();
             ListingChanged?.Invoke();
             if (keepFocus && Visible && FindForm() is { ContainsFocus: true } form && form.ActiveControl == focusAfterHide)
@@ -444,35 +457,51 @@ internal sealed class SftpBrowser : UserControl
     {
         if (IsDisposed || Disposing) return;
         if (Connection is { IsConnected: true } site && !site.Lifetime.IsCancellationRequested)
-            _ = LoadAsync(site, LocationPath.Path, selectName: CurrentFocusedItemName(), remember: false);
+            _ = LoadAsync(site, LocationPath.Path, remember: false);
         else
             ConnectRequested?.Invoke();
     }
 
-    internal string FilterText => filterText;
+    internal string FilterText => filter.Text;
     internal bool CanTransfer => state == ViewState.Connected && Connection?.IsConnected == true;
+
+    internal ExtensionInventory GetExtensionInventory()
+    {
+        if (state != ViewState.Connected) return new();
+        if (extensionInventory is { } cached) return cached;
+        var inventory = new ExtensionInventory();
+        bool hide = HideDotfiles;
+        foreach (var entry in entries)
+            if (!entry.IsDirectory && (!hide || !entry.Name.StartsWith('.')))
+                inventory.Add(entry.Name);
+        return extensionInventory = inventory;
+    }
 
     internal void SetDotfiles(bool visible)
     {
         if (visible == showDotfiles) return;
+        bool wasHidden = HideDotfiles;
         showDotfiles = visible;
-        if (hasDotfiles && state == ViewState.Connected) RefreshFilter();
+        if (wasHidden != HideDotfiles && state == ViewState.Connected)
+        {
+            extensionInventory = null;
+            RefreshFilter();
+        }
     }
 
     internal void SetFilter(string value)
     {
         if (IsDisposed || Disposing) return;
         string normalized = (value ?? "").Trim();
-        if (string.Equals(normalized, filterText, StringComparison.Ordinal)) return;
-        filterText = normalized;
+        if (string.Equals(normalized, filter.Text, StringComparison.Ordinal)) return;
+        filter = normalized.Length == 0 ? EmptyFilter : FolderFilter.Parse(normalized);
         if (state == ViewState.Connected) RefreshFilter();
     }
 
     private void RefreshFilter()
     {
-        PopulateListView(selectName: null, preserveSelection: true);
+        PopulateListView(null, SelectedNames(), CurrentFocusedItemName());
         UpdateListState();
-        SelectionChanged?.Invoke();
     }
 
     internal void FocusFiles()
@@ -671,6 +700,7 @@ internal sealed class SftpBrowser : UserControl
 
     private void ClearListItems()
     {
+        extensionInventory = null;
         updatingList = true;
         try
         {
@@ -701,15 +731,16 @@ internal sealed class SftpBrowser : UserControl
         return cached;
     }
 
-    private void PopulateListView(string? selectName, bool preserveSelection = false, bool sort = false)
+    private HashSet<string>? SelectedNames()
     {
-        HashSet<string>? selected = null;
-        if (preserveSelection && listView.SelectedIndices.Count > 0)
-        {
-            selected = new(StringComparer.Ordinal);
-            foreach (int index in listView.SelectedIndices) selected.Add(visibleEntries[index].Name);
-        }
-        string? focus = preserveSelection ? CurrentFocusedItemName() : selectName;
+        if (listView.SelectedIndices.Count == 0) return null;
+        var selected = new HashSet<string>(listView.SelectedIndices.Count, StringComparer.Ordinal);
+        foreach (int index in listView.SelectedIndices) selected.Add(visibleEntries[index].Name);
+        return selected;
+    }
+
+    private void PopulateListView(string? selectName, HashSet<string>? selected, string? focus, bool sort = false)
+    {
         // Virtual selection lives in the HWND, not in ListViewItem. A search can select a
         // result before this tab becomes visible for the first time.
         _ = listView.Handle;
@@ -724,15 +755,10 @@ internal sealed class SftpBrowser : UserControl
             if (listView.FocusedItem is { } focused) focused.Focused = false;
             listView.VirtualListSize = 0;
             if (sort) entries.Sort(CompareEntries);
-            // The vault must expose the entire batch, including a deleted .env.
-            bool hide = hasDotfiles && !showDotfiles && !InTrash;
-            visibleEntries = entries;
-            if (filterText.Length > 0)
-            {
-                string[] fragments = filterText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                visibleEntries = entries.FindAll(entry => (!hide || !entry.Name.StartsWith('.')) && NameFilter.Matches(entry.Name, fragments));
-            }
-            else if (hide) visibleEntries = entries.FindAll(static entry => !entry.Name.StartsWith('.'));
+            bool hide = HideDotfiles;
+            visibleEntries = filter.Text.Length > 0
+                ? entries.FindAll(entry => (!hide || !entry.Name.StartsWith('.')) && filter.Matches(entry.Name, entry.IsDirectory))
+                : hide ? entries.FindAll(static entry => !entry.Name.StartsWith('.')) : entries;
             Array.Clear(rowCache);
             listView.VirtualListSize = visibleEntries.Count;
             if (selectName != null || selected != null || focus != null)
@@ -779,15 +805,15 @@ internal sealed class SftpBrowser : UserControl
                 listView.EmptyOverlayText = empty;
                 listView.AccessibleDescription = empty;
             }
-            else if (listView.Items.Count == 0 && filterText.Length == 0)
+            else if (listView.Items.Count == 0 && filter.Text.Length == 0)
             {
                 string hidden = text.T("Only hidden items. Press Ctrl+Shift+. to show them.");
                 listView.EmptyOverlayText = hidden;
                 listView.AccessibleDescription = hidden;
             }
-            else if (listView.Items.Count == 0 && filterText.Length > 0)
+            else if (listView.Items.Count == 0)
             {
-                string noMatch = text.T("No items match \"{0}\".", filterText);
+                string noMatch = text.T("No items match \"{0}\".", filter.Text);
                 listView.EmptyOverlayText = noMatch;
                 listView.AccessibleDescription = noMatch;
             }
@@ -1085,7 +1111,7 @@ internal sealed class SftpBrowser : UserControl
         }
         if (state == ViewState.Connected)
         {
-            PopulateListView(selectName: null, preserveSelection: true, sort: true);
+            PopulateListView(null, SelectedNames(), CurrentFocusedItemName(), sort: true);
         }
         else
             ApplyHeaderSortArrow();

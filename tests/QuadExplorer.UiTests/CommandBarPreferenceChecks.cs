@@ -187,6 +187,9 @@ internal static partial class Program
                     ToggleBar(form.GetPane(1));
                     Check(bar.Visible && pane.FileAreaOnScreen.Height == oldHeight, "showing command bars restores the original list height");
                     pane.SelectTab(0);
+                    var inline = bar.Items.OfType<ToolStripTextBox>().Single();
+                    if (!inline.Available) await NativeAppearanceIdle(() => form.Width = Screen.FromControl(form).WorkingArea.Width);
+                    Check(inline.Available && bar.ClientRectangle.Contains(inline.Bounds), "the visible wide command bar reserves space for Ctrl+F");
                     shortcut.Invoke(form, [Keys.Control | Keys.F]);
                     Check(bar.Items.OfType<ToolStripTextBox>().Single().Focused, "Ctrl+F focuses the visible command bar filter");
                     ToggleBar(pane);

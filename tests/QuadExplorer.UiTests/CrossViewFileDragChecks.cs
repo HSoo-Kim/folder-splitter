@@ -348,10 +348,11 @@ internal static partial class Program
                 && File.ReadAllText(Path.Combine(sessionTarget, "move-b.txt")) == "move B",
                 "a combined move relocates both selected files with their contents");
 
-            a.RefreshFolder();
-            b.RefreshFolder();
-            await NativeAppearanceDispatch(a);
-            await NativeAppearanceDispatch(b);
+            // A dispatcher turn can run before either Shell refresh has populated its rows.
+            await Task.WhenAll(ItemCount(a, a.RefreshFolder, 1), ItemCount(b, b.RefreshFolder, 1));
+            Check(ListedPaths(a).SequenceEqual([remainingA], StringComparer.OrdinalIgnoreCase)
+                && ListedPaths(b).SequenceEqual([remainingB], StringComparer.OrdinalIgnoreCase),
+                "both refreshed native lists contain only their own remaining file");
             if (a.SelectPaths([remainingA]) != 1 || b.SelectPaths([remainingB]) != 1)
                 throw new InvalidOperationException("Could not select the remaining native files after the move.");
             Point remainingRow = CfdRow(a, remainingA);

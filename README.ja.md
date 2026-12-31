@@ -31,7 +31,7 @@
 - **名前やパスで検索。** アドレスバーに `請求書/5月` と入力して探すほか、表示中のフォルダーだけを絞り込めます。[Windows での検索速度の比較](#search-speed)
 - **写真や PDF をプレビュー。** フォルダーを離れずに内容を確認できます。
 
-**[Windows 版 0.10.3 の変更点](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.3)** · SFTP サーバーへの接続時に **この PC に保存する** を選ぶと、パスワードや SSH 鍵のパスフレーズを Windows 資格情報マネージャーに保存できます。初期設定はオフです。保存したログイン情報はサーバー設定から削除できます。
+**[Windows 版 0.10.4 の変更点](https://github.com/HSoo-Kim/folder-splitter/releases/tag/v0.10.4)** · `Ctrl+Shift+F` で拡張子ごとのファイル数を確認し、表示する形式や除外する形式を選べます。よく使う組み合わせはプリセットに保存できます。`Ctrl+F` で `報告書 ext:pdf,pptx` のように検索することもできます。ローカルでも SFTP でも、タブごとに別のフィルターを使えます。
 
 **[Mac 版 0.2.0 の変更点](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0)** · SFTP ブラウジング、ペイン間転送、サーバー自動保存、リアルタイムのサーバー検索に対応しました。9 色のタブグループと保存済みグループ、15 種類の内蔵テーマと OKLCH カスタムテーマ、4 言語表示、アーカイブ内ブラウジング、最近の項目を追加しています。
 
@@ -41,7 +41,7 @@
 
 | ダウンロード | 動作環境 | 起動方法 |
 | --- | --- | --- |
-| **[Windows 0.10.3 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.3/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
+| **[Windows 0.10.4 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/v0.10.4/folder-splitter-win-x64.zip)** | Windows 11 または Windows 10 バージョン 2004 以降、x64 | ZIP を展開して `FolderSplitter.exe` を実行します（.NET ランタイム同梱）。 |
 | **[macOS 0.2.0 (ZIP)](https://github.com/HSoo-Kim/folder-splitter/releases/download/mac-v0.2.0/folder-splitter-mac.zip)** | macOS 15 以降、Apple シリコンまたは Intel | 展開したアプリを「アプリケーション」に移動します。[Mac 版ガイド（英語）](https://github.com/HSoo-Kim/folder-splitter/blob/main/mac/README.md) · [リリースノート](https://github.com/HSoo-Kim/folder-splitter/releases/tag/mac-v0.2.0) |
 
 ## 使ってみる

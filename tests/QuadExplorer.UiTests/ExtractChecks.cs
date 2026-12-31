@@ -149,10 +149,21 @@ internal static partial class Program
                     && File.ReadAllText(Path.Combine(custom, note)) == "한글 내용" && File.ReadAllText(Path.Combine(custom, "keep.txt")) == "preserve"
                     && Directory.Exists(Path.Combine(custom, "빈 폴더")) && pane.CurrentPath == left,
                     "the actual button extracts Unicode files and empty folders, preserves unrelated files and respects Show files off");
+                host.SetFilter("ext:zip");
+                await ItemCount(host, 1);
+                Check(ListedPaths(host).SequenceEqual([zip], StringComparer.OrdinalIgnoreCase), "the ZIP file matches, the .zip directory does not");
                 await Navigate(host, () => host.Navigate(zip));
+                var types = await host.GetExtensionInventoryAsync(default);
+                Check(types.Total == 1 && types.Counts.GetValueOrDefault("txt") == 1, "ZIP inventory counts direct files rather than subfolders");
+                host.SetFilter("ext:txt");
+                await ItemCount(host, 1);
+                host.SetFilter("");
+                await ItemCount(host, 3);
                 await pane.UpdateSelectionSummary();
                 Check(button.Visible && host.SelectionCount == 0, "Extract all also works when browsing a ZIP");
                 await Navigate(host, () => host.Navigate(Path.Combine(zip, "자료")));
+                types = await host.GetExtensionInventoryAsync(default);
+                Check(types.Total == 1 && types.Counts.GetValueOrDefault("txt") == 1, "a nested ZIP folder enumerates its own extensions");
                 await pane.UpdateSelectionSummary();
                 Check(button.Visible && host.SelectionCount == 0, "a nested archive folder offers extraction of the entire archive");
                 await Navigate(host, () => Click(dialog => dialog.AcceptButton!.PerformClick()));
